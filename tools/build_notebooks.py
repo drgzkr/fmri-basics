@@ -97,7 +97,7 @@ if KEEP_ON_DRIVE:
 '''
 
 
-MODULES = ("runs", "nifti", "atlas", "roi", "surface", "plotting", "datasets")
+MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "surface", "plotting", "datasets")
 _CALL = re.compile(r"\b(" + "|".join(MODULES) + r")\.([A-Za-z]\w*)\s*\(")
 _FOLDED_MODULES = {"plotting", "datasets"}
 _FOLDED_PREFIXES = ("plot_", "render", "network_colours")
@@ -1051,6 +1051,447 @@ surface.plot_vertices(surface.volume_to_vertices(local_map, vol.affine), cmap="v
 plt.show()
 '''),
     md("""
+In *Cleaning and quality checks* we look at what else is in these time series besides the film, and remove what we can.
+"""),
+]
+
+# ------------------------------------------------------------------------------------------------
+NB04 = [
+    md(f"""
+# Cleaning and quality checks
+
+{badge("04_cleaning_and_qc")}
+
+Preprocessing with fMRIPrep aligns every volume, moves the data into a standard space and estimates a table of 'confounds', but it leaves the signal itself as it was recorded. Head motion, slow scanner drift and breathing are all still in there, and together they can account for more of the variance than the film does. In this notebook we look at what is in the signal before we remove anything, and then remove what we can estimate, one step at a time, with a figure for each step. We cover:
+
+- head motion and framewise displacement
+- how motion shows up in the signal (pattern change, DVARS, the carpet plot) and temporal SNR
+- slow drifts, removed with a polynomial or a cosine basis
+- confound regression, and how much variance regressors explain by chance
+- why filtering and confound regression belong in one model
+- band-pass filtering, and what it costs
+- scrubbing frames with too much motion
+- doing all of this within runs
+- when to z-score
+
+We use one of the children from the Pixar data, since children move more than adults and the effects of motion are easier to see.
+"""),
+    code(SETUP),
+    md("## Configuration"),
+    code('''
+import pandas as pd
+from fmri_basics import atlas, clean, datasets, nifti, plotting, qc, roi, runs, surface
+
+N_ROIS = 400
+FD_THRESHOLD = 0.5    # mm, for scrubbing
+CUTOFF_S = 128        # high-pass cutoff in seconds
+
+child = datasets.pixar(n_subjects=1, age_group="child")
+TR = child["tr"]
+vol = nifti.load(child["bold"][0])
+confounds = pd.read_csv(child["confounds"][0], sep="\\t")
+schaefer, table = atlas.fetch_schaefer(N_ROIS, 7)
+labels = atlas.to_data_grid(schaefer, vol)
+colours = surface.network_colours(N_ROIS, 7)
+idx, sorted_nets = plotting.network_order(table["network"])
+
+M = roi.roi_means(vol.data, labels, N_ROIS)      # (400, T), raw BOLD, not yet cleaned
+t = np.arange(vol.n_timepoints) * TR
+print("region data:", M.shape, "| confounds:", confounds.shape)
+'''),
+    md("""
+## Head motion
+
+fMRIPrep estimates six motion parameters for every volume, three translations in millimetres and three rotations in radians, relative to a reference volume. 'Framewise displacement' (FD; Power et al., 2012) sums how much each of them changed since the previous volume, turning rotations into millimetres on a sphere of 50 mm, roughly the distance from the centre of the head to the cortex. `qc.framewise_displacement` computes it from the six parameters, and it matches fMRIPrep's column. The first value of a run has no previous volume, so fMRIPrep leaves it empty.
+"""),
+    code('''
+confounds.head()
+'''),
+    code('''
+motion = confounds[clean.MOTION]
+fd = confounds["framewise_displacement"].fillna(0).to_numpy()
+fd_ours = qc.framewise_displacement(motion)
+
+fig, axes = plt.subplots(3, 1, figsize=(12, 7), sharex=True)
+axes[0].plot(t, motion[["trans_x", "trans_y", "trans_z"]])
+axes[0].legend(["x", "y", "z"], fontsize=8, ncol=3)
+axes[0].set_ylabel("translation (mm)")
+axes[1].plot(t, motion[["rot_x", "rot_y", "rot_z"]] * 180 / np.pi)
+axes[1].set_ylabel("rotation (degrees)")
+axes[2].plot(t, fd, color="k", label="fMRIPrep")
+axes[2].plot(t, fd_ours, color="tab:orange", ls="--", label="qc.framewise_displacement")
+axes[2].axhline(FD_THRESHOLD, color="tab:red", lw=1)
+axes[2].set_ylabel("FD (mm)")
+axes[2].set_xlabel("time (s)")
+axes[2].legend(fontsize=8)
+fig.suptitle("Head motion of one child during the film", x=0.12, ha="left")
+plt.show()
+print(f"{(fd > FD_THRESHOLD).sum()} of {len(fd)} volumes move more than {FD_THRESHOLD} mm; "
+      f"largest jump {fd.max():.1f} mm")
+'''),
+    md("""
+## Motion in the signal
+
+Motion leaves traces in the data that we can measure without the motion parameters. 'Pattern change' is 1 minus the correlation between the brain-wide pattern at one volume and at the next, and 'DVARS' is how much the signal changes from one volume to the next on average over regions. Both are aligned with FD, so value `t` describes the step from volume `t - 1` to volume `t`. We compute both on z-scored region means, for reasons that *When to z-score* at the end of this notebook shows.
+
+The figure below stacks FD, both measures and a 'carpet plot' of every cortical voxel (Power, 2017), sorted by network. A jump in FD comes with a vertical stripe through the carpet, as the whole brain changes at once.
+"""),
+    code('''
+cortex = (labels > 0) & roi.has_signal(vol.data)
+X = nifti.to_2d(vol.data, cortex)                  # (n_voxels, T)
+voxel_net = table["network"].to_numpy()[labels[cortex] - 1]
+v_order, v_nets = plotting.network_order(voxel_net)
+
+pc = qc.pattern_change(runs.zscore(M))
+dv = qc.dvars(runs.zscore(M))
+
+fig, axes = plt.subplots(4, 1, figsize=(12, 9), sharex=True,
+                         gridspec_kw={"height_ratios": [1, 1, 1, 4]})
+axes[0].plot(t, fd, color="k")
+axes[0].axhline(FD_THRESHOLD, color="tab:red", lw=1)
+axes[0].set_ylabel("FD (mm)")
+axes[1].plot(t, pc, color="tab:purple")
+axes[1].set_ylabel("pattern\\nchange")
+axes[2].plot(t, dv, color="tab:green")
+axes[2].set_ylabel("DVARS")
+plotting.carpet(runs.zscore(X)[v_order][::5], ax=axes[3], tr=TR, groups=v_nets[::5],
+                group_colours=colours, colorbar=False)
+axes[3].set_ylabel("cortical voxels")
+plt.show()
+'''),
+    md("""
+## Temporal SNR
+
+'Temporal signal-to-noise ratio' (tSNR) divides each voxel's mean by its standard deviation over time. It is low where the signal is weak (near air and bone, as in orbitofrontal and inferior temporal cortex) or noisy, and it only makes sense on raw BOLD, since cleaning and z-scoring remove the mean. A region with low tSNR can still be analysed, but its results deserve less trust, so a tSNR map is worth showing next to a result map.
+"""),
+    code('''
+tsnr_vox = qc.tsnr(vol.data)                       # (x, y, z)
+tsnr_vox[~roi.has_signal(vol.data)] = np.nan
+tsnr_parcel = qc.tsnr(M)                           # (400,), of the region means
+
+fig, ax = plt.subplots(figsize=(13, 2.8))
+_, im = plotting.montage(vol.data.mean(-1), n_slices=8, overlay=np.where(cortex, tsnr_vox, np.nan),
+                         overlay_cmap="magma", overlay_vmin=0, overlay_vmax=120, overlay_alpha=1,
+                         ax=ax, title="tSNR of every cortical voxel")
+plt.colorbar(im, ax=ax, fraction=0.02)
+plt.show()
+
+fig = plt.figure(figsize=(14, 4))
+ax1 = fig.add_subplot(1, 2, 1)
+surface.plot_vertices(surface.volume_to_vertices(np.where(cortex, tsnr_vox, np.nan), vol.affine),
+                      ax=ax1, cmap="magma", vmin=0, vmax=120, label="tSNR",
+                      title="voxel tSNR, projected onto the surface")
+ax2 = fig.add_subplot(1, 2, 2)
+plotting.network_bars(tsnr_parcel, table["network"], ax=ax2, colours=colours,
+                      title="tSNR of the region means, per network", xlabel="tSNR")
+plt.tight_layout()
+plt.show()
+'''),
+    md("""
+## Slow drifts
+
+The scanner's signal drifts slowly over a run, and so does the physiology. Most analyses remove everything slower than a cutoff. `clean.detrend` fits polynomials (a line, a parabola) and `clean.highpass` fits a 'discrete cosine basis', a set of cosines slower than the cutoff, which is what SPM and fMRIPrep use. With a 128 s cutoff and a 336 s run there are five cosines. Both remove the fit by least squares and keep each region's mean.
+"""),
+    code('''
+B = clean.cosine_basis(vol.n_timepoints, TR, CUTOFF_S)      # (T, k)
+P = clean.polynomial_basis(vol.n_timepoints, order=2)
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 3.5))
+axes[0].plot(t, B + np.arange(B.shape[1]) * 0.25)
+axes[0].set_title(f"the {B.shape[1]} cosines slower than {CUTOFF_S} s", loc="left", fontsize=10)
+axes[0].set_xlabel("time (s)")
+axes[0].set_yticks([])
+axes[1].plot(t, P)
+axes[1].legend(["linear", "quadratic"], fontsize=8)
+axes[1].set_title("polynomial trends", loc="left", fontsize=10)
+axes[1].set_xlabel("time (s)")
+axes[1].set_yticks([])
+plt.show()
+'''),
+    code('''
+slopes = np.polyfit(t, M.T, 1)[0] / M.mean(axis=1)      # trend relative to the mean
+k = int(np.argmax(np.abs(slopes)))
+hp = clean.highpass(M, TR, CUTOFF_S)
+lin = clean.detrend(M, order=1)
+f, pow_raw = qc.power_spectrum(M, TR)
+_, pow_hp = qc.power_spectrum(hp, TR)
+
+fig, axes = plt.subplots(1, 2, figsize=(14, 4), gridspec_kw={"width_ratios": [3, 2]})
+axes[0].plot(t, M[k], color="0.6", label="raw")
+axes[0].plot(t, M[k] - hp[k] + M[k].mean(), color="tab:red", label=f"cosine fit ({CUTOFF_S} s)")
+axes[0].plot(t, M[k] - lin[k] + M[k].mean(), color="tab:blue", ls="--", label="linear fit")
+axes[0].set_title(f"{table.loc[k, 'short_name']}, the region with the steepest trend", loc="left", fontsize=10)
+axes[0].set_xlabel("time (s)")
+axes[0].legend(fontsize=8)
+axes[1].semilogy(f, np.nanmean(pow_raw, 0), color="0.4", label="raw")
+axes[1].semilogy(f, np.nanmean(pow_hp, 0), color="tab:red", label="high-passed")
+axes[1].axvline(1 / CUTOFF_S, color="k", ls=":", lw=1)
+axes[1].set_xlabel("frequency (Hz)")
+axes[1].set_ylabel("power, mean over regions")
+axes[1].legend(fontsize=8)
+axes[1].set_title("the spectrum loses its slowest part", loc="left", fontsize=10)
+plt.tight_layout()
+plt.show()
+'''),
+    md("""
+## Confound regression
+
+The confounds table holds the six motion parameters, the mean signal in white matter and in cerebrospinal fluid (CSF), and 'aCompCor' components, the main components of the signal in white matter and CSF (Behzadi et al., 2007). None of these should carry the film, so whatever they explain in grey matter we treat as noise and remove. `clean.expand` adds the derivatives and squares of the motion parameters, giving the common 24-parameter motion model, and `clean.regress_out` removes what ordinary least squares fits from all of them.
+
+Each regressor also uses up a degree of freedom. To see how much a set of regressors explains by chance, we also fit as many columns of random noise.
+"""),
+    code('''
+conf = confounds.fillna(0)
+models = {
+    "24 motion": clean.expand(conf[clean.MOTION]),
+}
+models["+ WM and CSF"] = pd.concat([models["24 motion"], conf[["white_matter", "csf"]]], axis=1)
+models["+ aCompCor"] = pd.concat([models["+ WM and CSF"], conf.filter(like="a_comp_cor")], axis=1)
+rng = np.random.default_rng(0)
+n_full = models["+ aCompCor"].shape[1]
+models[f"{n_full} random columns"] = rng.normal(size=(M.shape[1], n_full))
+
+r2 = {name: clean.variance_explained(M, C) for name, C in models.items()}
+fig, ax = plt.subplots(figsize=(10, 3.5))
+for i, vals in enumerate(r2.values()):
+    ax.scatter(vals, i + rng.uniform(-0.25, 0.25, len(vals)), s=4, alpha=0.4, color="0.3")
+    ax.plot([np.nanmedian(vals)] * 2, [i - 0.35, i + 0.35], color="tab:red", lw=2)
+ax.set_yticks(range(len(r2)), [f"{n} ({np.shape(models[n])[1]})" for n in r2])
+ax.set_xlabel("share of each region's variance explained (red, the median)")
+ax.set_title("What each confound model explains, and what noise explains", loc="left")
+plt.show()
+'''),
+    code('''
+C = models["+ aCompCor"]
+cleaned = clean.regress_out(M, C)
+Zr, Zc = runs.zscore(M), runs.zscore(cleaned)
+
+fig = plt.figure(figsize=(14, 4))
+ax = fig.add_subplot(1, 1, 1)
+surface.plot_parcels(r2["+ aCompCor"], ax=ax, cmap="viridis", vmin=0, vmax=1, label="R²",
+                     title="variance the confounds explain, per region")
+plt.show()
+
+fig, axes = plt.subplots(2, 1, figsize=(12, 7), sharex=True)
+plotting.carpet(Zr[idx], ax=axes[0], tr=TR, groups=sorted_nets, group_colours=colours,
+                title="region means, z-scored, before confound regression")
+plotting.carpet(Zc[idx], ax=axes[1], tr=TR, groups=sorted_nets, group_colours=colours,
+                title="after")
+plt.show()
+'''),
+    code('''
+fc_raw, fc_clean = np.corrcoef(Zr), np.corrcoef(Zc)
+iu = np.triu_indices(N_ROIS, 1)
+
+fig, axes = plt.subplots(1, 3, figsize=(16, 4.5), gridspec_kw={"width_ratios": [1, 1, 1.2]})
+plotting.matrix_by_network(fc_raw, table["network"], ax=axes[0], colours=colours,
+                           title="correlations before", colorbar=False)
+plotting.matrix_by_network(fc_clean, table["network"], ax=axes[1], colours=colours,
+                           title="after confound regression")
+axes[2].hist(fc_raw[iu], bins=60, alpha=0.6, color="0.4", label=f"before, mean {fc_raw[iu].mean():.2f}")
+axes[2].hist(fc_clean[iu], bins=60, alpha=0.6, color="tab:blue", label=f"after, mean {fc_clean[iu].mean():.2f}")
+axes[2].set_xlabel("r between two regions")
+axes[2].legend(fontsize=8)
+axes[2].set_title("after regression, correlations move towards 0", loc="left", fontsize=10)
+plt.tight_layout()
+plt.show()
+
+'''),
+    md("""
+The carpet after regression has near-empty columns at the largest jumps. The 24 motion regressors include derivatives and squares, which all spike at the same few volumes, so least squares can fit those volumes almost exactly, and what is left there is close to zero rather than clean signal. Below, DVARS no longer rises with motion and even falls, while pattern change still rises with it. Either way, the volumes with the most motion are still unlike the rest, which is one reason to remove them altogether, as we do in *Scrubbing*.
+"""),
+    code('''
+pc_clean, dv_clean = qc.pattern_change(Zc), qc.dvars(Zc)
+fig, axes = plt.subplots(2, 2, figsize=(11, 7), sharex=True)
+pairs = ((pc, pc_clean, "pattern change", "tab:purple"), (dv, dv_clean, "DVARS", "tab:green"))
+for row, (y_before, y_after, name, c) in enumerate(pairs):
+    for col, (y, when) in enumerate(((y_before, "before"), (y_after, "after regression"))):
+        ax = axes[row, col]
+        ax.scatter(fd[1:], y[1:], s=12, color=c, alpha=0.7)
+        ax.set_title(f"{name} {when}, r = {np.corrcoef(fd[1:], y[1:])[0, 1]:.2f}", loc="left", fontsize=10)
+        ax.set_ylabel(name)
+for ax in axes[1]:
+    ax.set_xlabel("FD (mm)")
+plt.tight_layout()
+plt.show()
+'''),
+    md("""
+## One model, not a sequence
+
+It is tempting to clean in steps, first high-passing the data and then regressing out the confounds. The confounds still contain the slow drifts that the high-pass removed from the data, so the second step puts them back (Lindquist et al., 2019). The cure is to fit the cosine basis and the confounds together in one model, which gives exactly the same result as high-passing the confounds too. The same holds for every filter, a band-pass included.
+"""),
+    code('''
+one_model = clean.regress_out(M, np.column_stack([C, B]))
+in_steps = clean.regress_out(clean.highpass(M, TR, CUTOFF_S), C)
+filtered_too = clean.regress_out(clean.highpass(M, TR, CUTOFF_S), clean.highpass(np.asarray(C, float).T, TR, CUTOFF_S).T)
+print("one model and filtering the confounds too agree to",
+      f"{np.nanmax(np.abs(one_model - filtered_too)):.1e}")
+
+fig, ax = plt.subplots(figsize=(9, 4))
+for x, name, c in ((M, "raw", "0.6"), (one_model, "one model", "tab:blue"), (in_steps, "high-pass, then confounds", "tab:red")):
+    f, p = qc.power_spectrum(x, TR)
+    ax.semilogy(f, np.nanmean(p, 0), color=c, label=name)
+ax.axvspan(0, 1 / CUTOFF_S, color="0.9")
+ax.set_xlabel("frequency (Hz)")
+ax.set_ylabel("power, mean over regions")
+ax.set_title("cleaning in steps brings the slow drifts back (grey band)", loc="left")
+ax.legend(fontsize=8)
+plt.show()
+'''),
+    md("""
+## Band-pass filtering
+
+Studies of resting-state connectivity often keep only 0.01 to 0.1 Hz, with a 'band-pass' filter. `clean.bandpass` applies a Butterworth filter forwards and backwards, so that nothing is shifted in time. A film drives the brain at more than one speed, though, and part of the response to it can be faster than 0.1 Hz. The map below shows how much of each region's variance, after confound regression, sits above 0.1 Hz, which is what a low-pass at 0.1 Hz would remove.
+"""),
+    code('''
+from scipy.signal import butter, sosfreqz
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 4))
+sos = butter(4, [0.01, 0.1], btype="bandpass", fs=1 / TR, output="sos")
+w, h = sosfreqz(sos, worN=512, fs=1 / TR)
+axes[0].plot(w, np.abs(h) ** 2, color="tab:green", label="band-pass 0.01 to 0.1 Hz")
+# what the cosine high-pass removes, as the share of a pure sine's power left after regression
+freqs = np.linspace(0.001, 0.25, 120)
+kept = [np.var(clean.highpass(np.sin(2 * np.pi * fr * t)[None], TR, CUTOFF_S)) / np.var(np.sin(2 * np.pi * fr * t)) for fr in freqs]
+axes[0].plot(freqs, kept, color="tab:red", label=f"cosine high-pass, {CUTOFF_S} s")
+axes[0].set_xlabel("frequency (Hz)")
+axes[0].set_ylabel("share of power kept")
+axes[0].legend(fontsize=8)
+axes[0].set_title("what each filter keeps", loc="left", fontsize=10)
+
+f, p = qc.power_spectrum(one_model, TR)
+above = np.nansum(p[:, f > 0.1], 1) / np.nansum(p, 1)
+surface.plot_parcels(above, ax=axes[1], cmap="viridis", vmin=0, vmax=np.nanpercentile(above, 98),
+                     label="share", title="share of each region's power above 0.1 Hz")
+plt.tight_layout()
+plt.show()
+print(f"median over regions: {np.nanmedian(above):.0%} of the power lies above 0.1 Hz")
+'''),
+    md("""
+## Scrubbing
+
+Regression removes what the confounds can describe, but a large jump can also leave effects that no regressor captures, such as 'spin history' effects, where the moved tissue gives a different signal for several volumes afterwards. 'Scrubbing' drops those volumes. `clean.scrub_mask` marks every volume with FD above a threshold, together with one volume before it and two after it (Power et al., 2014), and `runs.select` keeps the rest and works out the new run edges. Filtering needs evenly spaced timepoints, so we scrub after filtering, never before.
+
+For this child, a 0.5 mm threshold removes a third of the film, which is a common reason for excluding a participant altogether.
+"""),
+    code('''
+keep = clean.scrub_mask(fd, FD_THRESHOLD, before=1, after=2)
+scrubbed, scrub_edges = runs.select(one_model, runs.single_run(len(keep)), keep)
+scrubbed = runs.zscore(scrubbed, scrub_edges)     # z-score after scrubbing, so dropped volumes do not count
+print(f"kept {keep.sum()} of {len(keep)} volumes; new edges {scrub_edges.tolist()}")
+
+fig, axes = plt.subplots(2, 1, figsize=(12, 6), sharex=True, gridspec_kw={"height_ratios": [1, 3]})
+axes[0].plot(t, fd, color="k")
+axes[0].axhline(FD_THRESHOLD, color="tab:red", lw=1)
+for i in np.flatnonzero(~keep):
+    for ax in axes:
+        ax.axvspan(t[i] - TR / 2, t[i] + TR / 2, color="tab:red", alpha=0.15, lw=0)
+axes[0].set_ylabel("FD (mm)")
+masked = runs.zscore(one_model)[idx].copy()
+masked[:, ~keep] = np.nan
+plotting.carpet(masked, ax=axes[1], tr=TR, groups=sorted_nets, group_colours=colours,
+                title="cleaned region data, scrubbed volumes in red", colorbar=False)
+plt.show()
+'''),
+    code('''
+fc_one = np.corrcoef(runs.zscore(one_model))
+fc_scrub = np.corrcoef(scrubbed)
+diff = fc_scrub - fc_one
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
+plotting.matrix_by_network(diff, table["network"], ax=axes[0], colours=colours, vmin=-0.3, vmax=0.3,
+                           title="change in correlation after scrubbing", label="Δr")
+axes[1].scatter(fc_one[iu], fc_scrub[iu], s=1, alpha=0.2, color="0.3")
+axes[1].plot([-1, 1], [-1, 1], color="tab:red", lw=1)
+axes[1].set_xlabel("r, all volumes")
+axes[1].set_ylabel("r, scrubbed")
+axes[1].set_title(f"agreement between the two, r = {np.corrcoef(fc_one[iu], fc_scrub[iu])[0, 1]:.2f}",
+                  loc="left", fontsize=10)
+plt.tight_layout()
+plt.show()
+'''),
+    md("""
+## Within runs
+
+Every function in `clean` and `qc` takes `edges`, and then fits, filters and measures each run on its own. Without them, a trend fitted over two concatenated runs treats the jump in signal between the runs as part of the drift. Here two children stand in for two runs.
+"""),
+    code('''
+two = datasets.pixar(n_subjects=2, age_group="child")
+per_run = [roi.roi_means(nifti.load(p).data, labels, N_ROIS) for p in two["bold"]]
+data, edges = runs.concat(per_run)
+across = clean.detrend(data, order=1)
+within = clean.detrend(data, edges, order=1)
+
+r = 0
+fig, ax = plt.subplots(figsize=(12, 3.5))
+ax.plot(data[r], color="0.6", label="two runs, concatenated")
+ax.plot(data[r] - across[r] + data[r].mean(), color="tab:red", label="one line over both runs")
+run_means = np.array([s.mean() for s in runs.split(data[r], edges)])[runs.run_index(edges)]
+ax.plot(data[r] - within[r] + run_means, color="tab:blue", label="a line per run (with edges)")
+ax.axvline(edges[1, 0], color="k", ls="--")
+ax.set_xlabel("time (TR)")
+ax.set_title(f"{table.loc[r, 'short_name']}: the trend fitted across runs and within runs", loc="left", fontsize=10)
+ax.legend(fontsize=8)
+plt.show()
+'''),
+    md("""
+## When to z-score
+
+z-scoring sets every row's mean to 0 and its standard deviation to 1. Whether it changes a result depends on what the analysis compares.
+
+A correlation between two regions over time does not change at all, because Pearson's r z-scores both series itself. A correlation between two moments in time, across regions, changes completely. Without z-scoring, every pattern is dominated by the differences in mean signal between regions, which stay the same all film long, so every pair of moments looks almost identical. Analyses of patterns over time, such as state segmentation with GSBS, need the rows z-scored first.
+
+Whether we z-score voxels before averaging them into regions, or the region means afterwards, makes less difference. Averaging raw voxels gives brighter voxels more weight, and for most regions the two give nearly the same time series. Whether to z-score per run or across runs is shown in *Region data*.
+"""),
+    code('''
+Z = runs.zscore(one_model)
+same_fc = np.allclose(np.corrcoef(one_model), np.corrcoef(Z))
+tt_raw, tt_z = np.corrcoef(M.T), np.corrcoef(runs.zscore(M).T)
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+for ax, mat, name in ((axes[0], tt_raw, "raw region means"), (axes[1], tt_z, "z-scored region means")):
+    im = ax.imshow(mat, cmap="RdBu_r", vmin=-1, vmax=1)
+    off = mat[np.triu_indices_from(mat, 1)].mean()
+    ax.set_title(f"time by time, {name}, mean r = {off:.2f}", loc="left", fontsize=10)
+    ax.set_xlabel("time (TR)")
+plt.colorbar(im, ax=axes, fraction=0.03)
+plt.show()
+print("region by region correlations identical with and without z-scoring:", same_fc)
+'''),
+    code('''
+zvox = runs.zscore(vol.data)                     # every voxel z-scored over time
+zvox[~roi.has_signal(vol.data)] = 0
+M_vox_first = roi.roi_means(zvox, labels, N_ROIS)
+agree = np.array([np.corrcoef(a, b)[0, 1] for a, b in zip(runs.zscore(M), M_vox_first)])
+
+fig = plt.figure(figsize=(13, 4))
+ax1 = fig.add_subplot(1, 2, 1)
+ax1.hist(agree, bins=40, color="0.4")
+ax1.set_xlabel("r between the two region time series")
+ax1.set_ylabel("regions")
+ax1.set_title("z-score voxels first, or the means after", loc="left", fontsize=10)
+ax2 = fig.add_subplot(1, 2, 2)
+surface.plot_parcels(agree, ax=ax2, cmap="viridis", vmin=np.nanmin(agree), vmax=1, label="r",
+                     title="where the two disagree")
+plt.tight_layout()
+plt.show()
+'''),
+    md("""
+## The order of the steps
+
+Putting the steps together, the cleaned region data for one run come from one model holding the confounds and the cosine basis, followed by scrubbing and then z-scoring, so that the dropped volumes do not count towards the mean and SD. With several runs, pass the `edges` to every step.
+
+```python
+C = clean.expand(confounds[clean.MOTION].fillna(0))          # plus WM, CSF, aCompCor as needed
+B = clean.cosine_basis(T, TR, CUTOFF_S, edges)
+cleaned = clean.regress_out(M, np.column_stack([C, B]), edges)
+keep = clean.scrub_mask(fd, FD_THRESHOLD)
+data, edges = runs.select(cleaned, edges, keep)
+data = runs.zscore(data, edges)
+```
+
+Which confounds to include, and whether to scrub at all, depends on the analysis and on the data, and different choices change the results more than one might hope (Parkes et al., 2018).
+
 In *Maps on the cortical surface* we draw parcel and voxel maps on the cortex.
 """),
 ]
@@ -1237,6 +1678,7 @@ NOTEBOOKS.update({
     "01_nifti_as_numpy": NB01,
     "02_atlases": NB02,
     "03_region_data": NB03,
+    "04_cleaning_and_qc": NB04,
     "05_surface_maps": NB05,
 })
 

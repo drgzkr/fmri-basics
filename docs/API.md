@@ -25,7 +25,7 @@ Used in: none yet
 
 `edges` for data that is one run of `T` timepoints.
 
-Used in: none yet
+Used in: *Cleaning and quality checks*
 
 ### `runs.check_edges(edges, T: int, data_shape=None) -> np.ndarray`
 
@@ -37,19 +37,19 @@ Used in: none yet
 
 Per-run `(n_features, T_run)` arrays -> `(data (n_features, T_total), edges)`. NaN rows stay NaN.
 
-Used in: *Region data*
+Used in: *Region data*, *Cleaning and quality checks*
 
 ### `runs.split(data, edges) -> list[np.ndarray]`
 
 Concatenated `(n_features, T_total)` data -> list of per-run `(n_features, T_run)` views (no copies).
 
-Used in: *Region data*
+Used in: *Region data*, *Cleaning and quality checks*
 
 ### `runs.run_index(edges) -> np.ndarray`
 
 `(T_total,)` run number (0-based) of every timepoint.
 
-Used in: *Region data*
+Used in: *Region data*, *Cleaning and quality checks*
 
 ### `runs.within_run(t, origin, edges) -> np.ndarray`
 
@@ -63,13 +63,19 @@ Used in: none yet
 
 `ddof=0` divides by the population SD, as `scipy.stats.zscore` does. Rows that are NaN anywhere, or constant within a run, come back NaN for that run: there is nothing to scale. How and when to z-score is a choice with consequences of its own (per run or across runs, before or after averaging voxels); the timeseries notebook sets the options side by side.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `runs.valid_rows(data) -> np.ndarray`
 
 `(n_features, T)` -> `(n_features,)` boolean, True for rows that are finite at every timepoint (the rows to keep for a correlation matrix).
 
 Used in: *Region data*
+
+### `runs.select(data, edges, keep) -> tuple[np.ndarray, np.ndarray]`
+
+Keep the timepoints where `keep` is True: `(n_features, T)` -> `(data[:, keep], new edges)`. Runs left with no timepoints disappear from the edges. Use it after `clean.scrub_mask`, and filter before selecting, never after.
+
+Used in: *Cleaning and quality checks*
 
 ## `nifti`
 
@@ -85,7 +91,7 @@ Used in: none yet
 
 Load a NIfTI file (or nibabel image) fully into memory as `dtype`: a `Volume` with `(x, y, z[, T])` data, the affine and the TR from the header (check it, see `header_summary`).
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Maps on the cortical surface*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `nifti.repetition_time(img) -> float | None`
 
@@ -109,7 +115,7 @@ Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*
 
 `(x, y, z, T)` data -> `(n_voxels, T)` rows for the voxels in a boolean `(x, y, z)` `mask`, in C order (the order of `np.flatnonzero(mask)`). NaN voxels stay NaN rows.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `nifti.from_2d(values, mask, fill=nan) -> np.ndarray`
 
@@ -137,7 +143,7 @@ Atlases as integer label volumes plus a table of parcels.
 
 Schaefer 2018 atlas in MNI152 space: `(Volume of int labels, parcel table)`. Labels are 0 outside the cortex and 1..n_rois inside; row `k - 1` of the table is parcel `k`.
 
-Used in: *Atlases*, *Region data*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `atlas.schaefer_table(names) -> pd.DataFrame`
 
@@ -157,7 +163,7 @@ Used in: none yet
 
 The atlas's labels on the grid of `data` (a loaded 3-D or 4-D `Volume`): `(x, y, z)` ints, by nearest neighbour.
 
-Used in: *Atlases*, *Region data*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `atlas.network_masks(table: pd.DataFrame, column: str = network) -> dict[str, np.ndarray]`
 
@@ -179,7 +185,7 @@ Region data: voxels of one region, region means for the whole brain, and back to
 
 `(..., T)` -> `(...)` boolean: True where the time series is finite everywhere and varies (not constant, which includes all zero).
 
-Used in: *Region data*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `roi.roi_voxels(data, labels, roi: int, clean: bool = True) -> np.ndarray`
 
@@ -199,7 +205,7 @@ Used in: none yet
 
 Voxels without signal are left out. Regions with no voxels left are NaN rows; nothing is filled in, so downstream code sees the gap. `n_rois` defaults to the largest label.
 
-Used in: *Region data*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `roi.roi_voxel_counts(data, labels, n_rois: int | None = None) -> np.ndarray`
 
@@ -218,6 +224,98 @@ Used in: *Region data*
 For every voxel in `mask` (in C order), the indices (into the same order) of the mask voxels within `radius_vox` voxels of it: the neighbourhoods of a searchlight. Index rows of `nifti.to_2d(data, mask)` with them.
 
 Used in: *Region data*
+
+## `clean`
+
+Cleaning region or voxel time series: trends, slow drifts, confounds, filters and scrubbing.
+
+### `clean.regress_out(data, confounds, edges=None, intercept: bool = True, keep_mean: bool = False) -> np.ndarray`
+
+`(n_features, T)` data minus what ordinary least squares fits from `(T, k)` confounds, within each run. `intercept` adds a constant per run; `keep_mean` adds each row's run mean back afterwards (useful for raw BOLD). NaN rows stay NaN.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.variance_explained(data, confounds, edges=None) -> np.ndarray`
+
+`(n_features,)` share of each row's variance (around its run means) that the confounds fit, as in `regress_out`. NaN rows give NaN.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.cosine_basis(T: int, tr: float, cutoff_s: float = 128.0, edges=None) -> np.ndarray`
+
+`(T, k)` discrete cosine regressors for every drift slower than `cutoff_s` seconds (SPM's high-pass), without the constant. With `edges` each run gets its own columns, zero outside the run.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.polynomial_basis(T: int, order: int = 1, edges=None) -> np.ndarray`
+
+`(T, order)` Legendre polynomials of degree 1..`order` over each run (linear, quadratic, ...), without the constant; zero outside the run when given `edges`.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.detrend(data, edges=None, order: int = 1) -> np.ndarray`
+
+`(n_features, T)` with polynomial trends up to `order` removed within each run; the mean is kept.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.highpass(data, tr: float, cutoff_s: float = 128.0, edges=None) -> np.ndarray`
+
+`(n_features, T)` with drifts slower than `cutoff_s` seconds regressed out within each run (cosine basis, as SPM and fMRIPrep do); the mean is kept.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.bandpass(data, tr: float, low: float | None = 0.01, high: float | None = 0.1, edges=None, order: int = 4) -> np.ndarray`
+
+Zero-phase Butterworth filter of every row within each run, keeping `low`..`high` Hz. `low=None` gives a low-pass, `high=None` a high-pass. NaN rows stay NaN.
+
+Used in: none yet
+
+### `clean.expand(confounds: pd.DataFrame, derivatives: bool = True, squares: bool = True) -> pd.DataFrame`
+
+Add backward differences (`_derivative1`, first row 0) and squares (`_power2`) of every column, as in the 24-parameter motion model when given the six motion columns.
+
+Used in: *Cleaning and quality checks*
+
+### `clean.scrub_mask(fd, threshold: float = 0.5, before: int = 1, after: int = 2) -> np.ndarray`
+
+`(T,)` boolean, True for timepoints to keep: frames whose framewise displacement exceeds `threshold` mm are dropped with `before` frames before and `after` frames after them (Power et al., 2014). NaN in `fd` counts as 0.
+
+Used in: *Cleaning and quality checks*
+
+## `qc`
+
+Quality checks over time: head motion, how much the signal changes from one volume to the next, temporal SNR and power spectra.
+
+### `qc.framewise_displacement(motion, radius_mm: float = 50.0, edges=None) -> np.ndarray`
+
+`(T,)` framewise displacement (Power et al., 2012) from `(T, 6)` motion parameters, translations in mm then rotations in radians (fMRIPrep's order: trans x, y, z, rot x, y, z). Rotations become arc lengths on a sphere of `radius_mm`. 0 at the start of each run.
+
+Used in: *Cleaning and quality checks*
+
+### `qc.pattern_change(data, edges=None) -> np.ndarray`
+
+`(T,)` 1 minus the correlation between the pattern at `t - 1` and at `t`, over the valid rows; NaN at the start of each run. Peaks where the whole pattern changes at once, as at event boundaries or with head motion.
+
+Used in: *Cleaning and quality checks*
+
+### `qc.dvars(data, edges=None) -> np.ndarray`
+
+`(T,)` root mean square over valid rows of the change from `t - 1` to `t` (Power et al., 2012); NaN at the start of each run. Its units are the data's, so compare it within one dataset.
+
+Used in: *Cleaning and quality checks*
+
+### `qc.tsnr(data) -> np.ndarray`
+
+Temporal signal-to-noise ratio, mean over time divided by SD over time, for every row of `(n_features, T)` data or every voxel of `(x, y, z, T)` data. Meaningful for raw BOLD only: after z-scoring or confound regression the mean is gone. Constant series give NaN.
+
+Used in: *Cleaning and quality checks*
+
+### `qc.power_spectrum(data, tr: float, edges=None, nperseg: int | None = None)`
+
+Welch power spectrum of every row, averaged over runs: `(freqs (n_freqs,), power (n_features, n_freqs))`. `nperseg` defaults to the shortest run, up to 128 timepoints. NaN rows give NaN.
+
+Used in: *Cleaning and quality checks*
 
 ## `surface`
 
@@ -245,7 +343,7 @@ Used in: none yet
 
 A voxel-level 3-D map sampled onto the pial surface with `vol_to_surf` (linear interpolation, `radius` mm). For voxel maps only: parcel maps go through `parcels_to_vertices`. NaN voxels count as 0 in the sampling, and vertices where every sample was 0 come back NaN.
 
-Used in: *Region data*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `surface.render(vertex_values: dict, cmap=RdBu_r, vmin=None, vmax=None, height: int = 300, mesh: str = fsaverage, outlines=None)`
 
@@ -257,13 +355,13 @@ Used in: none yet
 
 One value per Schaefer parcel on the inflated surface, through the annotation files.
 
-Used in: *Atlases*, *Region data*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `surface.plot_vertices(vertex_values: dict, ax=None, cmap=RdBu_r, vmin=None, vmax=None, title=None, colorbar=True, label=None, height: int = 300)`
 
 Any per-vertex map on the inflated surface (e.g. from `volume_to_vertices`).
 
-Used in: *Region data*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `surface.projected_labels(atlas_volume, affine, mesh: str = fsaverage) -> dict`
 
@@ -297,25 +395,25 @@ Used in: *Region data*
 
 Evenly spaced slices of a 3-D `volume` tiled into one image, with an optional 3-D `overlay` drawn on top (NaN and 0 in the overlay are transparent). Slices span the part of the volume (or of the overlay, if given) where there is substantial content. `axis` 2 gives axial slices, 1 coronal, 0 sagittal. Returns the axis and the overlay image (for a colour bar), or None.
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*
 
 ### `plotting.carpet(data, ax=None, edges=None, tr: float | None = None, cmap=RdBu_r, vmin=-2.5, vmax=2.5, groups=None, group_colours=None, title=None, colorbar: bool = True)`
 
 `(n_features, T)` rows by time as an image (a carpet plot). `edges` draws run boundaries; `groups` (one label per row, rows already sorted by group) draws a coloured strip on the left. NaN rows show as grey.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*
 
 ### `plotting.network_order(networks)`
 
 Indices that sort parcels by network (networks in order of first appearance), keeping the atlas order within each network; and the sorted network labels.
 
-Used in: *Region data*
+Used in: *Region data*, *Cleaning and quality checks*
 
 ### `plotting.matrix_by_network(matrix, networks, ax=None, cmap=RdBu_r, vmin=-1, vmax=1, colours=None, title=None, colorbar: bool = True, label=None)`
 
 A parcel by parcel matrix sorted by network, with network boundaries and names. NaN rows and columns show as grey.
 
-Used in: *Region data*
+Used in: *Region data*, *Cleaning and quality checks*
 
 ### `plotting.network_means(values, networks)`
 
@@ -333,7 +431,7 @@ Used in: *Region data*
 
 Horizontal bars of the per-network mean of a per-parcel value, with each parcel as a dot.
 
-Used in: *Region data*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ## `datasets`
 
@@ -351,11 +449,11 @@ Download `url` to `dest` unless it is already there; partial files never count.
 
 Used in: none yet
 
-### `datasets.pixar(n_subjects: int = 1) -> dict`
+### `datasets.pixar(n_subjects: int = 1, age_group: str = adult) -> dict`
 
-nilearn's Pixar movie data (adults): `{'bold': [paths], 'confounds': [paths], 'tr': 2.0}`.
+nilearn's Pixar movie data: `{'bold': [paths], 'confounds': [paths], 'tr': 2.0}`. `age_group` is `'adult'` or `'child'`; children move more, which suits examples of motion and scrubbing. Each scan is about 5 MB (4 mm, 168 volumes).
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Maps on the cortical surface*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
 
 ### `datasets.narratives(sub: str = sub-151, task: str = sherlock, events: bool = True) -> dict`
 

@@ -188,3 +188,43 @@ def test_within_run():
     t0 = np.array([3, 4, 6, 9])
     assert runs.within_run(t0 + 1, t0, edges).tolist() == [True, False, True, False]
     assert runs.within_run(t0 - 4, t0, edges).tolist() == [False, True, False, True]
+
+
+def test_clean_and_qc():
+    from fmri_basics import clean, qc, runs
+    rng = np.random.default_rng(1)
+    T, tr = 120, 2.0
+    edges = runs.edges_from_lengths([60, 60])
+    t = np.arange(T)
+    drift = np.where(t < 60, 0.05 * t, 3 - 0.05 * (t - 60))
+    conf = rng.normal(size=(T, 2))
+    data = rng.normal(size=(5, T)) + drift
+    data[1] += 3 * conf[:, 0]
+    data[3] = np.nan                                           # a NaN row stays NaN
+    res = clean.regress_out(data, conf, edges)
+    assert np.isnan(res[3]).all() and np.isfinite(res[[0, 1, 2, 4]]).all()
+    assert abs(np.corrcoef(res[1], conf[:, 0])[0, 1]) < 1e-8
+    r2 = clean.variance_explained(data, conf, edges)
+    assert r2[1] > 0.5 and np.isnan(r2[3])
+    # per-run detrending removes the tent-shaped drift
+    flat = clean.detrend(drift[None, :] + 10, edges)
+    assert all(np.ptp(seg) < 1e-9 for seg in runs.split(flat, edges))   # flat within each run
+    assert clean.cosine_basis(T, tr, 128, edges).shape == (T, 2 * int(2 * 60 * tr / 128))
+    hp = clean.highpass(data, tr, 128, edges)
+    bp = clean.bandpass(data, tr, 0.01, 0.1, edges)
+    assert np.isnan(hp[3]).all() and np.isnan(bp[3]).all() and np.isfinite(bp[0]).all()
+    keep = clean.scrub_mask(np.r_[np.zeros(10), 1.0, np.zeros(9)], 0.5, before=1, after=2)
+    assert keep.tolist() == [True] * 9 + [False] * 4 + [True] * 7
+    x, e = runs.select(data, edges, np.r_[np.ones(60, bool), np.zeros(60, bool)])
+    assert x.shape == (5, 60) and e.tolist() == [[0, 60]]
+    pc = qc.pattern_change(data, edges)
+    assert np.isnan(pc[[0, 60]]).all() and np.isfinite(pc[1:60]).all()
+    assert np.isnan(qc.dvars(data, edges)[60])
+    motion = np.zeros((T, 6)); motion[50:, 3] = 0.01            # 0.01 rad = 0.5 mm at 50 mm
+    assert np.isclose(qc.framewise_displacement(motion)[50], 0.5)
+    f, p = qc.power_spectrum(data, tr, edges)
+    assert p.shape == (5, len(f)) and np.isnan(p[3]).all()
+    import pandas as pd
+    assert clean.expand(pd.DataFrame(motion, columns=clean.MOTION)).shape == (T, 24)
+    with pytest.raises(ValueError, match="fillna"):
+        clean.regress_out(data, np.r_[np.nan, np.zeros(T - 1)], edges)

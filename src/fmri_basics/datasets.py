@@ -59,17 +59,21 @@ def download(url: str, dest, quiet: bool = False) -> Path:
     return dest
 
 
-def pixar(n_subjects: int = 1) -> dict:
-    """nilearn's Pixar movie data (adults): ``{'bold': [paths], 'confounds': [paths], 'tr': 2.0}``."""
+def pixar(n_subjects: int = 1, age_group: str = "adult") -> dict:
+    """nilearn's Pixar movie data: ``{'bold': [paths], 'confounds': [paths], 'tr': 2.0}``.
+    ``age_group`` is ``'adult'`` or ``'child'``; children move more, which suits examples of
+    motion and scrubbing. Each scan is about 5 MB (4 mm, 168 volumes)."""
     from nilearn import datasets
-    for group in ("adult", "adults"):  # nilearn versions disagree on the spelling
+    if age_group not in ("adult", "child"):
+        raise ValueError("age_group is 'adult' or 'child'.")
+    for group in (age_group, age_group + "s", age_group + "ren"):  # nilearn versions disagree
         try:
             d = datasets.fetch_development_fmri(n_subjects=n_subjects, age_group=group, verbose=0)
             break
         except ValueError:
             continue
     else:
-        raise RuntimeError("nilearn rejected both spellings of the adult age group.")
+        raise RuntimeError(f"nilearn rejected every spelling of the age group {age_group!r}.")
     return {"bold": list(d.func), "confounds": list(d.confounds), "tr": PIXAR_TR}
 
 

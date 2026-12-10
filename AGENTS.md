@@ -16,6 +16,8 @@ A Python package (`src/fmri_basics/`) and a series of Colab tutorials (`notebook
 | `src/fmri_basics/nifti.py` | loading NIfTI files into `Volume` (data, affine, TR), masks, `(x, y, z, T)` to `(n_voxels, T)` and back |
 | `src/fmri_basics/atlas.py` | Schaefer 2018 label volumes and parcel tables, resampling labels to the data grid |
 | `src/fmri_basics/roi.py` | one region's voxels, all region means in one pass, values back into volumes, searchlights |
+| `src/fmri_basics/clean.py` | detrending, cosine high-pass, confound regression, band-pass, the 24-parameter expansion, scrubbing masks |
+| `src/fmri_basics/qc.py` | framewise displacement, pattern change, DVARS, temporal SNR, power spectra |
 | `src/fmri_basics/surface.py` | maps on the inflated fsaverage surface (parcel maps through the Schaefer annotation files, voxel maps through `vol_to_surf`) |
 | `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars |
 | `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP |

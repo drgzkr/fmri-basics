@@ -111,3 +111,15 @@ def valid_rows(data) -> np.ndarray:
     """``(n_features, T)`` -> ``(n_features,)`` boolean, True for rows that are finite at every
     timepoint (the rows to keep for a correlation matrix)."""
     return np.isfinite(np.asarray(data)).all(axis=-1)
+
+
+def select(data, edges, keep) -> tuple[np.ndarray, np.ndarray]:
+    """Keep the timepoints where ``keep`` is True: ``(n_features, T)`` -> ``(data[:, keep],
+    new edges)``. Runs left with no timepoints disappear from the edges. Use it after
+    ``clean.scrub_mask``, and filter before selecting, never after."""
+    data = np.asarray(data)
+    keep = np.asarray(keep, bool)
+    edges = check_edges(edges, data.shape[-1], data.shape)
+    lengths = [int(keep[a:b].sum()) for a, b in edges]
+    lengths = [n for n in lengths if n > 0]
+    return data[..., keep], edges_from_lengths(lengths)
