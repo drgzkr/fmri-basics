@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fmri-basics"
+version = "0.1.0.dev0"
+description = "Plain-array tools and Colab tutorials for naturalistic fMRI analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pandas>=2.0",
+    "nibabel>=5.0",
+    "nilearn>=0.11",
+    "matplotlib>=3.7",
+]
+
+[project.optional-dependencies]
+gsbs = ["statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git", "tqdm"]
+dev = ["pytest", "nbformat", "nbclient", "ipykernel"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
