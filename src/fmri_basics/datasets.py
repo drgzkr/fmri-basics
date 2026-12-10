@@ -112,7 +112,21 @@ def openneuro_files(dataset: str, prefix: str = "") -> list[tuple[str, int]]:
         token = token_el.text
 
 
+def gunzipped_size(url: str) -> int:
+    """Size in bytes of a ``.gz`` file once unzipped, without downloading it. A gzip file ends
+    with its unzipped size modulo 4 GiB, so we read only its last four bytes. Files that unzip to
+    more than 4 GiB come out wrong."""
+    req = urllib.request.Request(url, headers={"Range": "bytes=-4"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return int.from_bytes(r.read()[-4:], "little")
+
+
+def openneuro_url(dataset: str, path: str) -> str:
+    """Public URL of one file of an OpenNeuro dataset."""
+    return f"{_OPENNEURO}/{dataset}/{urllib.parse.quote(path)}"
+
+
 def openneuro_get(dataset: str, path: str, quiet: bool = False) -> Path:
     """Download one file of an OpenNeuro dataset to ``data_dir()/openneuro/<dataset>/<path>``."""
-    return download(f"{_OPENNEURO}/{dataset}/{urllib.parse.quote(path)}",
+    return download(openneuro_url(dataset, path),
                     data_dir() / "openneuro" / dataset / path, quiet=quiet)

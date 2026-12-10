@@ -192,10 +192,10 @@ print(f"{(conf['framewise_displacement'] > 0.5).sum()} volumes move more than 0.
     md("""
 ## Narratives
 
-The Narratives collection (Nastase et al., 2021) has hundreds of people listening to spoken stories, preprocessed and in MNI space, and the files come straight from a public Amazon S3 bucket. One scan is 100 to 200 MB, so this cell is switched off by default. If you switch it on, it also plots the mean image and the mean signal.
+The Narratives collection (Nastase et al., 2021) has hundreds of people listening to spoken stories, preprocessed and in MNI space, and the files come straight from a public Amazon S3 bucket. One scan is 100 to 200 MB, so the download takes a while. You can switch the cell off with `GET_NARRATIVES = False`. It also plots the mean image and the mean signal.
 """),
     code('''
-GET_NARRATIVES = False
+GET_NARRATIVES = True
 
 if GET_NARRATIVES:
     story = datasets.narratives(sub="sub-151", task="sherlock")
@@ -210,7 +210,7 @@ if GET_NARRATIVES:
     md("""
 ## Any OpenNeuro dataset, file by file
 
-OpenNeuro keeps every dataset in a public S3 bucket, which we can list and download one file at a time. Here we list the files of the first StudyForrest participant's movie session. The listing is quick, but the BOLD runs are large, so we only download a small file.
+OpenNeuro keeps every dataset in a public S3 bucket, which we can list and download one file at a time. Here we list the files of the first StudyForrest participant's movie session. The listing is quick, but the BOLD runs are large, so we only download a small file. The listing gives the size of each file as stored, which for `.gz` files is the zipped size. A gzip file ends with its unzipped size, so `datasets.gunzipped_size` reads only those last four bytes, and we get the size each file will take once loaded without downloading it.
 """),
     code('''
 files = datasets.openneuro_files("ds000113", "sub-01/ses-movie/func/")
@@ -219,12 +219,21 @@ sizes["MB"] = sizes["bytes"] / 1e6
 sizes["kind"] = sizes["path"].str.extract(r"_(bold|events|defacemask|physio|recording-[a-z]+)")[0]
 sizes["run"] = sizes["path"].str.extract(r"run-(\\d)")[0]
 print(len(sizes), "files,", f"{sizes['MB'].sum() / 1000:.1f} GB in total")
-sizes.groupby("kind")["MB"].sum().round(1)
+zipped = sizes["path"].str.endswith(".gz")
+sizes["unzipped MB"] = sizes["MB"]
+sizes.loc[zipped, "unzipped MB"] = [datasets.gunzipped_size(datasets.openneuro_url("ds000113", p)) / 1e6
+                                    for p in sizes.loc[zipped, "path"]]
+print(f"{sizes['unzipped MB'].sum() / 1000:.1f} GB once unzipped")
+sizes.groupby("kind")[["MB", "unzipped MB"]].sum().round(1)
 '''),
     code('''
 bold = sizes[sizes["path"].str.endswith("bold.nii.gz")]
 fig, ax = plt.subplots(figsize=(8, 3))
-ax.bar(bold["run"], bold["MB"], color="tab:green")
+x = np.arange(len(bold))
+ax.bar(x - 0.2, bold["MB"], width=0.4, color="tab:green", label="zipped")
+ax.bar(x + 0.2, bold["unzipped MB"], width=0.4, color="tab:olive", label="unzipped")
+ax.set_xticks(x, bold["run"])
+ax.legend(fontsize=8)
 ax.set_xlabel("run")
 ax.set_ylabel("MB")
 ax.set_title("StudyForrest sub-01: size of each movie run (raw BOLD)", loc="left")
@@ -832,24 +841,6 @@ plt.colorbar(im, ax=axes[1])
 plt.show()
 '''),
     md("""
-Every function in the series keeps NaN rows in place, so row `k - 1` stays parcel `k`. z-scoring keeps them NaN; for a correlation matrix, we compute it on the valid rows and put the result back at their positions, as above.
-
-Filling the gap with noise hides it, and the noise then correlates with other parcels by chance.
-"""),
-    code('''
-rng = np.random.default_rng(0)
-filled = M_gap.copy()
-filled[EMPTY - 1] = rng.normal(size=M_gap.shape[1]) * 0.01
-r_filled = np.corrcoef(runs.zscore(filled))[EMPTY - 1]
-r_filled[EMPTY - 1] = np.nan
-fig, ax = plt.subplots(figsize=(8, 3))
-ax.hist(r_filled[np.isfinite(r_filled)], bins=40, color="tab:red", alpha=0.7)
-ax.set_xlabel("r of the noise-filled parcel with every other parcel")
-ax.set_ylabel("parcels")
-ax.set_title(f"after noise filling, |r| reaches {np.nanmax(np.abs(r_filled)):.2f}", loc="left")
-plt.show()
-'''),
-    md("""
 ## Runs
 
 Data from several runs can be kept as a list of arrays, or concatenated with `edges`, which hold the `[start, stop)` of each run. Anything that works along time takes the edges, so that it never mixes runs. Here the two Pixar participants stand in for two runs. If we z-score across the concatenated data, the difference in mean between runs stays in, and z-scoring per run removes it.
@@ -918,7 +909,7 @@ plt.show()
     md("""
 ## Back into a volume
 
-`roi.values_to_volume` paints one value per parcel into the label volume, for example to save it as a NIfTI file. For figures, *Maps on the cortical surface* paints parcel values straight onto the cortical surface, which is more accurate than going through a volume.
+`roi.values_to_volume` paints one value per parcel into the label volume, for example to save it as a NIfTI file. Below the volume we also project that volume onto the cortical surface, next to the parcel values painted straight onto the surface. The two should look alike, and where they differ the projection has sampled the wrong parcel. *Maps on the cortical surface* explains why painting parcel values directly is the more accurate of the two.
 """),
     code('''
 vol_map = roi.values_to_volume(r_pair, labels)
@@ -929,11 +920,19 @@ _, im = plotting.montage(vol.data.mean(-1), n_slices=8, overlay=vol_map, overlay
                          title="the same values in the volume")
 plt.colorbar(im, ax=ax, fraction=0.02)
 plt.show()
+
+fig, axes = plt.subplots(2, 1, figsize=(12, 7))
+surface.plot_vertices(surface.volume_to_vertices(vol_map, vol.affine), ax=axes[0], cmap="RdBu_r",
+                      vmin=-0.7, vmax=0.7, label="r", title="the volume, projected onto the surface")
+surface.plot_parcels(r_pair, ax=axes[1], cmap="RdBu_r", vmin=-0.7, vmax=0.7, label="r",
+                     title="the parcel values, painted directly")
+plt.tight_layout()
+plt.show()
 '''),
     md("""
 ## Searchlights
 
-A 'searchlight' analysis repeats an analysis in a small sphere around every voxel. `roi.searchlight_indices` finds the neighbours of every voxel in a mask once, as indices into the `(n_voxels, T)` matrix, so the analysis loop itself is plain indexing. As an example, we ask how well each voxel's time series agrees with those of its neighbours.
+A 'searchlight' analysis repeats an analysis in a small sphere around every voxel. `roi.searchlight_indices` finds the neighbours of every voxel in a mask once, as indices into the `(n_voxels, T)` matrix, so the analysis loop itself is plain indexing. As an example, we ask how well each voxel's time series agrees with those of its neighbours. A searchlight map is a voxel map, so for the surface view we project it with `surface.volume_to_vertices`.
 """),
     code('''
 cortex = (labels > 0) & roi.has_signal(vol.data)
@@ -953,6 +952,13 @@ _, im = plotting.montage(vol.data.mean(-1), n_slices=6, overlay=nifti.from_2d(lo
                          overlay_cmap="viridis", overlay_vmin=0, overlay_vmax=0.6,
                          overlay_alpha=1, ax=axes[1], title="mean r with neighbours")
 plt.colorbar(im, ax=axes[1], fraction=0.02)
+plt.show()
+
+local_map = nifti.from_2d(local, cortex)
+fig, ax = plt.subplots(figsize=(12, 3.5))
+surface.plot_vertices(surface.volume_to_vertices(local_map, vol.affine), cmap="viridis",
+                      vmin=0, vmax=0.6, label="r", ax=ax,
+                      title="mean r with neighbours, on the surface")
 plt.show()
 '''),
     md("""
