@@ -23,8 +23,8 @@ from build_notebooks import edited_since_build  # noqa: E402
 
 def cells_as_text(nb) -> list[str]:
     lines = []
-    for i, c in enumerate(nb.cells):
-        lines.append(f"=== cell {i} ({c.cell_type})")
+    for c in nb.cells:
+        lines.append(f"=== {c.cell_type} cell")
         lines += c.source.splitlines()
     return lines
 
