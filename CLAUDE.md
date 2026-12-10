@@ -14,6 +14,7 @@ This repository is growing from a set of student notebooks into a maintained too
 - Arrays are features by time, `(n_features, T)`; GSBS gets wrapped to transpose.
 - Runs: both concatenated with `edges` and per-run lists are supported.
 - Every notebook demonstrates each step with figures, generously.
+- Notebook prose is in Dora's voice: load the dora-voice skill before writing any. In short, British English; "we" for what we do together, "you" for the reader, "I" for his own judgements; no em dashes, no colons that set up an elaboration, no forced contrasts, no sentences built around "matters", no "name" as a verb, no "very"; single quotes for technical terms on first use; refer to other notebooks by title, never by number. `tools/build_notebooks.py` joins wrapped paragraphs so each is one line in the notebook.
 - Missing data is a NaN row, never filled in. Every function states what it does with NaN rows, and tests include a NaN row.
 - z-scoring is still open; it will get its own notebook. `runs.zscore` uses population SD per run for now.
 - GSBS through `fast_GSBS` (the `drgzkr/statesegmentation` fork); mention GSBS_GUI.

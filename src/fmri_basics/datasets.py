@@ -2,7 +2,7 @@
 
 Every function downloads a file once into ``data_dir()`` and returns its local path. Only
 public URLs are contacted and nothing about the user is sent. For datasets distributed with
-DataLad (CNeuroMod, StudyForrest's aligned data), see notebook 00, which shows the DataLad route.
+DataLad (CNeuroMod, StudyForrest's aligned data), see the *Getting the data* tutorial, which shows the DataLad route.
 
 Datasets here:
 

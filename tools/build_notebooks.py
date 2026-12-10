@@ -5,7 +5,14 @@
 Notebooks are committed without outputs, so that nothing from the machine that ran them (paths,
 user names) ends up in the repository. Run them in Colab, or locally with
 ``tools/run_notebooks.py`` to check that they still run top to bottom.
+
+Writing in the markdown cells follows Dora's voice (see the repository's CLAUDE.md): British
+English, "we" for what we do together, "you" for the reader, "I" for his own judgements; no em
+dashes, no colons that set up an elaboration, no forced contrasts, no numbered references to
+other notebooks (refer to them by title). Paragraphs may be wrapped here for readability; ``md``
+joins them so that every paragraph is a single line in the notebook.
 """
+import re
 from pathlib import Path
 
 import nbformat as nbf
@@ -14,9 +21,30 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = "drgzkr/fmri-basics"
 BRANCH = "toolkit-basics"
 
+_BLOCK = re.compile(r"^\s*([-*|#>]|\d+\.\s|```|\[!\[)")
+
+
+def unwrap(text: str) -> str:
+    """Join wrapped lines into one line per paragraph, leaving headings, lists, tables, quotes,
+    code fences and badges as they are."""
+    out, para = [], []
+    for line in text.strip("\n").splitlines():
+        if not line.strip() or _BLOCK.match(line):
+            if para:
+                out.append(" ".join(para))
+                para = []
+            out.append(line)
+        elif out and _BLOCK.match(out[-1]) and out[-1].lstrip().startswith(("-", "*")) and line.startswith("  "):
+            out[-1] += " " + line.strip()        # continuation of a bullet
+        else:
+            para.append(line.strip())
+    if para:
+        out.append(" ".join(para))
+    return "\n".join(out)
+
 
 def md(s):
-    return nbf.v4.new_markdown_cell(s.strip("\n"))
+    return nbf.v4.new_markdown_cell(unwrap(s))
 
 
 def code(s):
@@ -41,7 +69,7 @@ import matplotlib.pyplot as plt
 '''
 
 DRIVE = '''
-# Optional, Colab only: keep downloads on Google Drive so they survive the session.
+# Optional, Colab only. Keeps downloads on Google Drive so they survive the session.
 KEEP_ON_DRIVE = False
 
 import os
@@ -62,23 +90,20 @@ def write(name, cells):
     print("wrote", path.relative_to(ROOT))
 
 
-
 # ------------------------------------------------------------------------------------------------
 NB00 = [
     md(f"""
-# 00. Getting the data
+# Getting the data
 
 {badge("00_getting_the_data")}
 
-Every notebook in this series runs on open data that it downloads itself. This one is about the
-data: where open naturalistic fMRI datasets live, how to fetch only the files you need, and how
-to keep them between Colab sessions. Nothing here needs an account.
+Every notebook in this series runs on open data that it downloads itself, so we start with the data. Here we look at where open naturalistic fMRI datasets live, how to fetch only the files you need, and how to keep them between Colab sessions. None of it needs an account.
 
 **Contents**
 - Where the data lives
 - Keeping downloads in Colab
-- The Pixar movie data (through nilearn), with a first look
-- Narratives (plain HTTP)
+- The Pixar movie data, with a first look
+- Narratives, over plain HTTP
 - Any OpenNeuro dataset, file by file
 - DataLad datasets (StudyForrest, CNeuroMod)
 """),
@@ -94,10 +119,9 @@ to keep them between Colab sessions. Nothing here needs an account.
 | CNeuroMod (Boyle et al., 2023) | many hours of films, series and games per person | tens of hours | DataLad; three participants are openly shared, the rest by data access agreement |
 | Sherlock (Chen et al., 2017) | watched the first episode of BBC's Sherlock | 50 min | see the BrainIAK tutorials |
 
-Preprocessed data in MNI space is the easiest start: an atlas in MNI space then applies
-directly. Raw data has to go through fMRIPrep first, which is beyond this series.
+Data that is already preprocessed and in MNI space is the easiest place to start, because an atlas in MNI space then applies to it directly. Raw data would first have to go through fMRIPrep, which this series does not cover.
 
-The figure puts the scan lengths side by side (approximate, per participant).
+The datasets differ a lot in how much of a person's brain activity they capture. The lengths below are approximate, per participant.
 """),
     code('''
 lengths_min = {"Pixar": 5.6, "Narratives (one story)": 18, "Sherlock": 50,
@@ -115,9 +139,7 @@ plt.show()
     md("""
 ## Keeping downloads in Colab
 
-Colab forgets its files when the session ends. Mounting Google Drive and pointing the download
-folder there keeps everything for next time. Locally, files go to `~/fmri_basics_data` unless
-the environment variable `FMRI_BASICS_DATA` says otherwise.
+Colab forgets its files when the session ends. If you mount Google Drive and point the download folder there, everything is still there next time. On your own computer, files go to `~/fmri_basics_data` unless the environment variable `FMRI_BASICS_DATA` says otherwise.
 """),
     code(DRIVE),
     code('''
@@ -127,12 +149,9 @@ print("Downloads go to:", datasets.data_dir().name)
     md("""
 ## The Pixar movie data
 
-nilearn ships a small sample of the Richardson et al. (2018) data: children and adults watching
-Pixar's "Partly Cloudy". It is already preprocessed (fMRIPrep) and in MNI space, so it is ready
-to use. One participant is about 6 MB.
+nilearn ships a small sample of the Richardson et al. (2018) data, in which children and adults watched Pixar's "Partly Cloudy". It is already preprocessed with fMRIPrep and in MNI space, so we can use it straight away, and one participant is only about 6 MB.
 
-The TR is 2 s. The file headers say 1 with no units, which is wrong; `datasets.pixar` returns
-the right value, and notebook 01 shows how to spot this kind of problem.
+The TR is 2 s. The file headers say 1, with no units, which is wrong; `datasets.pixar` returns the right value, and the notebook on NIfTI files shows how to catch this kind of problem.
 """),
     code('''
 pixar = datasets.pixar(n_subjects=1)
@@ -142,9 +161,7 @@ print("TR:", pixar["tr"], "s")
     md("""
 ### A first look
 
-Before any analysis, three quick views: the mean image (is there a brain, the right way up?),
-the average signal over time (any jumps?), and the head motion that fMRIPrep estimated, which
-comes with the data as a table of confound regressors.
+Before any analysis, I like to take three quick looks at a new scan. The mean image tells us whether there is a brain and whether it is the right way up, the average signal over time shows any sudden jumps, and the head motion that fMRIPrep estimated (it comes with the data, in a table of 'confound regressors') shows whether those jumps line up with movement.
 """),
     code('''
 import pandas as pd
@@ -170,16 +187,12 @@ axes[2].set_ylabel("FD (mm)")
 axes[2].set_xlabel("time (s)")
 fig.suptitle("Signal and head motion over the film", x=0.12, ha="left")
 plt.show()
-n_big = int((conf["framewise_displacement"] > 0.5).sum())
-print(f"volumes with framewise displacement above 0.5 mm: {n_big} of {len(conf)}")
+print(f"{(conf['framewise_displacement'] > 0.5).sum()} volumes move more than 0.5 mm")
 '''),
     md("""
 ## Narratives
 
-The Narratives collection (Nastase et al., 2021) has hundreds of people listening to spoken
-stories, preprocessed and in MNI space. Files come straight from a public Amazon S3 bucket.
-One scan is 100 to 200 MB, so this cell is switched off by default; switched on, it also plots
-the mean image and the mean signal.
+The Narratives collection (Nastase et al., 2021) has hundreds of people listening to spoken stories, preprocessed and in MNI space, and the files come straight from a public Amazon S3 bucket. One scan is 100 to 200 MB, so this cell is switched off by default. If you switch it on, it also plots the mean image and the mean signal.
 """),
     code('''
 GET_NARRATIVES = False
@@ -189,7 +202,7 @@ if GET_NARRATIVES:
     sv = nifti.load(story["bold"])
     print(story["bold"].name, sv.data.shape, "TR", story["tr"], "s")
     fig, axes = plt.subplots(2, 1, figsize=(12, 5))
-    plotting.montage(sv.data.mean(-1), ax=axes[0], title="Narratives: mean image")
+    plotting.montage(sv.data.mean(-1), ax=axes[0], title="Narratives, mean image")
     axes[1].plot(np.arange(sv.n_timepoints) * story["tr"], sv.data[nifti.brain_mask(sv.data)].mean(0))
     axes[1].set_xlabel("time (s)")
     plt.show()
@@ -197,9 +210,7 @@ if GET_NARRATIVES:
     md("""
 ## Any OpenNeuro dataset, file by file
 
-OpenNeuro keeps every dataset in a public S3 bucket, which can be listed and downloaded one file
-at a time. Here are the files of the first StudyForrest participant's movie session. The listing
-is quick; the BOLD runs are large, so only a small file is downloaded.
+OpenNeuro keeps every dataset in a public S3 bucket, which we can list and download one file at a time. Here we list the files of the first StudyForrest participant's movie session. The listing is quick, but the BOLD runs are large, so we only download a small file.
 """),
     code('''
 files = datasets.openneuro_files("ds000113", "sub-01/ses-movie/func/")
@@ -227,26 +238,13 @@ print("Downloaded", local.name)
     md("""
 ## DataLad datasets
 
-Many large datasets are distributed with [DataLad](https://www.datalad.org), which works on top
-of git and git-annex. Cloning a dataset fetches only its file tree; `datalad get` then fetches
-the content of the files you ask for. This suits naturalistic data well, where you often need a
-few runs of a few participants out of terabytes.
+Many large datasets are distributed with [DataLad](https://www.datalad.org), which works on top of git and git-annex. Cloning a dataset fetches only its file tree, and `datalad get` then fetches the content of the files you ask for. This suits naturalistic data well, since you often need a few runs of a few participants out of terabytes.
 
-In Colab, DataLad needs git-annex, which pip cannot install. The
-[datalad-installer](https://github.com/datalad/datalad-installer) route below follows the
-DataLad knowledge base (KBI0020); it takes a minute or two and has to be rerun after every
-runtime restart. It is switched off by default and has not yet been tested in this series.
+In Colab, DataLad needs git-annex, which pip cannot install. The [datalad-installer](https://github.com/datalad/datalad-installer) route below follows the DataLad knowledge base (KBI0020). It takes a minute or two and has to be rerun after every runtime restart. It is switched off by default, and I have not tested it in Colab yet.
 
-**StudyForrest.** Every OpenNeuro dataset is also a DataLad dataset on GitHub
-(`OpenNeuroDatasets/<id>`). The StudyForrest team also distributes BOLD data aligned to
-per-participant templates on GIN (`gin.g-node.org/studyforrest/aligned-mri`); those are not in
-MNI space.
+**StudyForrest.** Every OpenNeuro dataset is also a DataLad dataset on GitHub (`OpenNeuroDatasets/<id>`). The StudyForrest team also distributes BOLD data aligned to each participant's own template on GIN (`gin.g-node.org/studyforrest/aligned-mri`); those data are not in MNI space.
 
-**CNeuroMod.** The Courtois NeuroMod data is distributed through DataLad. Three participants
-(sub-01, sub-03, sub-05) share their data openly through the CONP portal; the full databank
-needs a data access request and agreement. The project's
-[access page](https://courtois-neuromod-docs.readthedocs.io/en/latest/ACCESS.html) has the
-current instructions.
+**CNeuroMod.** The Courtois NeuroMod data is distributed through DataLad. Three participants (sub-01, sub-03 and sub-05) share their data openly through the CONP portal, and the full databank needs a data access request and an agreement between institutions. The project's [access page](https://courtois-neuromod-docs.readthedocs.io/en/latest/ACCESS.html) has the current instructions.
 """),
     code('''
 USE_DATALAD = False
@@ -266,27 +264,26 @@ if USE_DATALAD:
     md("""
 ## Next
 
-Notebook 01 opens the Pixar file and turns it into numpy arrays.
+In *NIfTI files as numpy arrays* we open the Pixar file and turn it into numpy arrays.
 """),
 ]
 
 # ------------------------------------------------------------------------------------------------
 NB01 = [
     md(f"""
-# 01. NIfTI files as numpy arrays
+# NIfTI files as numpy arrays
 
 {badge("01_nifti_as_numpy")}
 
-A NIfTI file is a 3-D or 4-D array plus a header. Everything in this series works on the array
-directly with numpy; nibabel reads and writes the files. This notebook covers:
+A NIfTI file is a 3-D or 4-D array plus a header. Everything in this series works on the array directly with numpy, and nibabel only reads and writes the files. In this notebook we cover:
 
 - reading the header without loading the data, and checking it
-- loading the data and the affine (voxel indices to millimetres)
+- loading the data and the 'affine', which maps voxel indices to millimetres
 - masks, and going from a 4-D volume to a voxels by time matrix and back
-- first summaries: carpet plots, temporal SNR, the global signal
+- first summaries (carpet plots, temporal SNR and the global signal)
 - writing a result back to a NIfTI file
 
-The convention for the whole series: arrays are **features by time**, `(n_features, T)`.
+One convention holds for the whole series. Arrays are **features by time**, `(n_features, T)`, so voxels, parcels or networks are in the rows and timepoints in the columns.
 """),
     code(SETUP),
     md("## Configuration"),
@@ -300,18 +297,14 @@ TR = pixar["tr"]          # the true TR, from the dataset description
     md("""
 ## The header first
 
-The header says what is in the file before any data is read: the shape, the voxel size, the TR
-and the data type. It is worth checking against the dataset's documentation. Here the header
-gives a TR of 1 s; the dataset description says 2 s.
+The header describes what is in the file before any data is read, such as the shape, the voxel size, the TR and the data type. It is worth checking against the dataset's documentation. Here the header gives a TR of 1 s, where the dataset description says 2 s.
 """),
     code('''
 for key, value in nifti.header_summary(BOLD).items():
     print(f"{key:>18}: {value}")
 '''),
     md("""
-What a wrong TR does: every duration is halved, and anything built on seconds, such as an HRF,
-lands in the wrong place. Here is the same canonical HRF shape placed on the volumes with the
-header's TR and with the true one.
+A wrong TR halves every duration, and anything built on seconds, such as the haemodynamic response function (HRF), ends up in the wrong place. Below, the same canonical HRF is placed on the volumes once with the header's TR and once with the true one.
 """),
     code('''
 from scipy.stats import gamma
@@ -332,8 +325,7 @@ plt.show()
     md("""
 ## Loading
 
-`nifti.load` reads the data into memory as float32 (half the memory of float64, and precise
-enough for BOLD) and returns it with the affine and the header's TR.
+`nifti.load` reads the data into memory as float32, which takes half the memory of float64 and is precise enough for BOLD, and returns it together with the affine and the header's TR.
 """),
     code('''
 vol = nifti.load(BOLD)
@@ -342,9 +334,7 @@ print("data:", vol.data.shape, vol.data.dtype, f"{vol.data.nbytes / 1e6:.0f} MB"
 print("affine:\\n", np.round(vol.affine, 1))
 '''),
     md("""
-The affine maps voxel indices `(i, j, k)` to millimetre coordinates `(x, y, z)` in MNI space:
-`xyz = affine[:3, :3] @ ijk + affine[:3, 3]`. Here the diagonal says 4 mm voxels, and the
-crosshair below marks the voxel nearest to MNI (0, 0, 0).
+The affine maps voxel indices `(i, j, k)` to millimetre coordinates `(x, y, z)` in MNI space, as `xyz = affine[:3, :3] @ ijk + affine[:3, 3]`. Its diagonal tells us the voxels are 4 mm wide. Going the other way, with the inverse of the affine, we can find the voxel nearest to MNI (0, 0, 0), which the crosshair below marks.
 """),
     code('''
 ijk0 = np.rint(np.linalg.inv(vol.affine) @ [0, 0, 0, 1])[:3].astype(int)
@@ -365,8 +355,7 @@ plt.show()
     md("""
 ## Voxels over time
 
-A voxel's value at each volume is its time series. Voxels in the brain and in the background
-look very different: compare a few of each.
+The values of one voxel across the volumes are its time series. Voxels in the brain and in the background behave differently, so we plot a few of each.
 """),
     code('''
 t = np.arange(vol.n_timepoints) * vol.tr
@@ -386,13 +375,9 @@ plt.show()
     md("""
 ## Masks and the voxels by time matrix
 
-Most analyses want a `(n_voxels, T)` matrix rather than a 4-D volume. A boolean mask picks the
-voxels; `nifti.to_2d` pulls them out, and `nifti.from_2d` puts per-voxel results back. A quick
-mask keeps the bright voxels (mean signal above a fifth of the near-maximum), which separates
-brain from background in BOLD data in scanner units. For z-scored data, where the mean is zero
-everywhere, use an atlas instead (notebook 02).
+Most analyses work on a `(n_voxels, T)` matrix, so we need to pull the voxels we want out of the 4-D volume. A boolean mask picks them, `nifti.to_2d` pulls them out, and `nifti.from_2d` puts any per-voxel result back into a volume. A quick mask keeps the bright voxels (mean signal above a fifth of the near-maximum), which separates brain from background in BOLD data in scanner units. For z-scored data, where the mean is zero everywhere, an atlas makes a better mask (see *Atlases*).
 
-The histogram shows why the threshold works: background and brain form two separate groups.
+The histogram shows why the threshold works, since background and brain voxels form two separate groups.
 """),
     code('''
 mask = nifti.brain_mask(vol.data)
@@ -415,10 +400,7 @@ print("mask:", mask.sum(), "voxels; matrix:", X.shape)
     md("""
 ## The carpet plot
 
-With voxels in rows and time in columns, the whole scan fits in one image. Each row is
-z-scored, so the image shows when voxels go up or down together. Vertical stripes are moments
-when the whole brain changes at once, often head motion; the motion trace is shown underneath
-for comparison.
+With voxels in the rows and time in the columns, the whole scan fits in one image, which is called a 'carpet plot'. Each row is z-scored, so the image shows when voxels go up or down together. Vertical stripes are moments when the whole brain changes at once, often because of head motion, so we plot the motion trace underneath for comparison.
 """),
     code('''
 import pandas as pd
@@ -439,10 +421,7 @@ plt.show()
     md("""
 ## Per-voxel summaries back in the volume
 
-Any value computed per voxel goes back into the volume with `nifti.from_2d`. Three common
-ones: the standard deviation over time, the temporal signal-to-noise ratio (mean divided by SD:
-low values flag noisy or dropped-out regions), and the correlation of each voxel with the global
-signal.
+Any value computed per voxel goes back into the volume with `nifti.from_2d`. We look at three common ones. The standard deviation over time shows where the signal fluctuates most, the 'temporal signal-to-noise ratio' (tSNR, the mean divided by the SD) flags noisy or dropped-out regions with low values, and the correlation of each voxel with the global signal shows how much of its activity is shared with the whole brain.
 """),
     code('''
 global_signal = X.mean(0)
@@ -471,7 +450,11 @@ for ax, (name, (values, cmap, _)) in zip(axes, maps.items()):
 plt.tight_layout()
 plt.show()
 '''),
-    md("## Writing a result"),
+    md("""
+## Writing a result
+
+`nifti.save` writes any 3-D or 4-D array with the affine of the data, and reading it back gives the same values.
+"""),
     code('''
 sd_volume = nifti.from_2d(X.std(axis=1), mask)
 out = nifti.save(sd_volume, vol.affine, datasets.data_dir() / "results" / "voxel_sd.nii.gz")
@@ -482,9 +465,7 @@ print("saved", out.name, check.data.shape, "| identical after reading back:",
     md("""
 ## Coordinates
 
-`nifti.voxel_coordinates` gives the millimetre position of every voxel in a mask, for
-distances, searchlights or plotting. Plotted from above and from the side, the mask voxels
-outline the brain.
+`nifti.voxel_coordinates` gives the millimetre position of every voxel in a mask, which we will need for distances, searchlights and plots. Seen from above and from the side, the mask voxels trace the outline of the brain.
 """),
     code('''
 xyz = nifti.voxel_coordinates(mask, vol.affine)
@@ -501,24 +482,24 @@ for ax in axes:
     ax.set_aspect("equal")
 plt.show()
 '''),
-    md("Next: notebook 02 puts an atlas on the same grid."),
+    md("""
+In *Atlases* we put a parcellation on the same grid as these data.
+"""),
 ]
 
 # ------------------------------------------------------------------------------------------------
 NB02 = [
     md(f"""
-# 02. Atlases
+# Atlases
 
 {badge("02_atlases")}
 
-An atlas here is an integer volume: 0 outside any parcel, `k` inside parcel `k`. Parcel `k` is
-row `k - 1` of every parcel-level array in this series, and row `k - 1` of the parcel table.
-This notebook covers:
+In this series an atlas is an integer volume, with 0 outside any parcel and `k` inside parcel `k`. Parcel `k` is row `k - 1` of every parcel-level array, and row `k - 1` of the parcel table. In this notebook we cover:
 
 - fetching the Schaefer 2018 atlas and its parcel table
-- putting the atlas on the grid of the data (nearest neighbour, through the affines)
+- putting the atlas on the grid of the data, by nearest neighbour through the two affines
 - parcel sizes, and what a coarser grid does to them
-- network groups, in the volume and on the surface
+- networks, in the volume and on the surface
 """),
     code(SETUP),
     md("## Configuration"),
@@ -534,8 +515,7 @@ vol = nifti.load(pixar["bold"][0])
     md("""
 ## The atlas and its table
 
-The parcel table is a pandas DataFrame with one row per parcel. Parcel names encode the
-hemisphere and the network: `7Networks_LH_Vis_1` is parcel 1 of the left visual network.
+The parcel table is a pandas DataFrame with one row per parcel. Each parcel's label carries its hemisphere and network, so `7Networks_LH_Vis_1` is parcel 1 of the left visual network. We count the parcels per network and hemisphere, using the atlas's own network colours.
 """),
     code('''
 schaefer, table = atlas.fetch_schaefer(N_ROIS, NETWORKS)
@@ -562,8 +542,7 @@ plt.show()
     md("""
 ## The atlas in the volume
 
-Each parcel has its own label; drawn with a cycling colour map, neighbouring parcels stand out.
-The second row colours every voxel by its network instead.
+Each parcel has its own label. Drawn with a colour map that cycles, neighbouring parcels stand out from each other (the colours repeat across the brain). In the second row every voxel is coloured by its network.
 """),
     code('''
 from matplotlib.colors import ListedColormap
@@ -579,17 +558,14 @@ plotting.montage(schaefer.data > 0, n_slices=8, overlay=np.where(schaefer.data >
                  title="parcels (colours repeat)")
 plotting.montage(schaefer.data > 0, n_slices=8, overlay=net_volume, overlay_cmap=net_cmap,
                  overlay_vmin=0.5, overlay_vmax=len(net_names) + 0.5, overlay_alpha=1, ax=axes[1],
-                 title="networks: " + ", ".join(net_names))
+                 title="networks (" + ", ".join(net_names) + ")")
 plt.tight_layout()
 plt.show()
 '''),
     md("""
 ## On the data's grid
 
-The atlas comes at 2 mm; the Pixar data is at 4 mm. `atlas.to_data_grid` resamples the labels
-onto the data: for every data voxel, the atlas voxel whose centre is nearest in millimetres gives
-the label. Labels cannot be interpolated (the average of parcels 3 and 5 is not parcel 4), so
-nearest neighbour is the only choice. The same slice at both resolutions:
+The atlas comes at 2 mm and the Pixar data at 4 mm, so before we can use one with the other, the labels have to be resampled onto the grid of the data. `atlas.to_data_grid` does this by nearest neighbour, so for every data voxel, the atlas voxel whose centre is nearest in millimetres gives the label. Labels cannot be interpolated (the average of parcels 3 and 5 is not parcel 4), which leaves nearest neighbour as the only sensible choice. Below is the same slice at both resolutions, and the resampled labels over the data.
 """),
     code('''
 labels = atlas.to_data_grid(schaefer, vol)
@@ -615,8 +591,7 @@ plt.show()
     md("""
 ## Parcel sizes
 
-At 4 mm a voxel holds eight times the volume of a 2 mm voxel, so parcels shrink to an eighth of
-their voxel count, and the smallest are left with only a handful.
+A 4 mm voxel holds eight times the volume of a 2 mm voxel, so each parcel keeps about an eighth of its voxels on the coarser grid, and the smallest parcels are left with only a handful.
 """),
     code('''
 sizes_2mm = atlas.parcel_sizes(schaefer.data, N_ROIS)
@@ -641,9 +616,7 @@ table.nsmallest(5, "voxels")[["short_name", "voxels"]]
     md("""
 ## Networks
 
-`atlas.network_masks` gives a boolean index over parcels for every network, for averaging a
-parcel-level result within networks or picking out a network's rows. On the cortical surface
-(see notebook 05 for how this is drawn):
+`atlas.network_masks` gives a boolean index over parcels for every network, which we use to average a parcel-level result within networks or to pick out a network's rows. On the cortical surface the networks look like this (*Maps on the cortical surface* explains how these maps are drawn).
 """),
     code('''
 nets = atlas.network_masks(table)
@@ -659,7 +632,7 @@ plt.show()
     md("""
 ## Parcel sizes on the surface
 
-Which parcels are small on the 4 mm grid? Mostly the medial and the folded ones.
+The parcels that end up small on the 4 mm grid are mostly on the medial surface and in deep folds.
 """),
     code('''
 fig, ax = plt.subplots(figsize=(9, 4))
@@ -671,9 +644,7 @@ plt.show()
     md("""
 ## The atlas as a brain mask
 
-Every voxel with a label is in the cortex, so `labels > 0` is a cortical mask. Unlike a mask
-from the data, it does not depend on the signal, which matters little for raw BOLD and a lot
-for z-scored data. Here it is next to the intensity mask from notebook 01.
+Every voxel with a label is in the cortex, so `labels > 0` gives a cortical mask. It does not depend on the signal, which makes little difference for raw BOLD and a large one for z-scored data. Here it is next to the intensity mask from *NIfTI files as numpy arrays*.
 """),
     code('''
 cortex = labels > 0
@@ -685,27 +656,29 @@ both[cortex & ~bright] = 3
 fig, ax = plt.subplots(figsize=(13, 2.8))
 plotting.montage(vol.data.mean(-1), n_slices=8, overlay=both, overlay_cmap=ListedColormap(
     ["tab:blue", "tab:orange", "tab:red"]), overlay_vmin=0.5, overlay_vmax=3.5, overlay_alpha=0.6,
-    ax=ax, title="blue: bright only; orange: atlas and bright; red: atlas only")
+    ax=ax, title="intensity mask only (blue), both (orange), atlas only (red)")
 plt.show()
 print("cortical voxels:", cortex.sum(), "| of which outside the intensity mask:", (cortex & ~bright).sum())
 '''),
-    md("Next: notebook 03 extracts region time series with these labels."),
+    md("""
+In *Region data* we use these labels to extract region time series.
+"""),
 ]
 
 # ------------------------------------------------------------------------------------------------
 NB03 = [
     md(f"""
-# 03. Region data
+# Region data
 
 {badge("03_region_data")}
 
-With the data and the labels on the same grid, region data is indexing. This notebook covers:
+Once the data and the labels are on the same grid, getting region data comes down to indexing. In this notebook we cover:
 
 - the voxels of one region, as `(n_voxels, T)`, and how alike they are
 - the mean time series of every region at once, as `(n_regions, T)`
 - region by region and time by time correlations
-- what happens to regions without data (NaN rows, never filled in)
-- runs: concatenated with edges, or a list of arrays
+- what happens to regions without data (they become NaN rows, and nothing is filled in)
+- runs, kept concatenated with their edges or as a list of arrays
 - two people watching the same film
 - region-level values back into a volume, and searchlights
 """),
@@ -726,9 +699,7 @@ t = np.arange(vol.n_timepoints) * TR
     md("""
 ## One region
 
-`roi.roi_voxels` returns the voxels of one parcel. Voxels without signal (all zero or not
-finite) are left out by default. The heatmap shows every voxel over time; the line plot shows a
-few voxels and their average, which is what the region mean is.
+`roi.roi_voxels` returns the voxels of one parcel, leaving out voxels without signal (constant or not finite) by default. The heatmap shows every voxel over time, and the line plot shows a few voxels with their average, which is what the region mean is.
 """),
     code('''
 k = 1
@@ -748,8 +719,7 @@ axes[1].set_xlabel("time (s)")
 plt.show()
 '''),
     md("""
-How alike are the voxels of one region? The voxel by voxel correlations, and their
-distribution, against two other regions:
+How alike are the voxels of one region? We look at the correlations between every pair of voxels, and compare their distribution with two other regions.
 """),
     code('''
 fig, axes = plt.subplots(1, 2, figsize=(12, 4))
@@ -768,9 +738,7 @@ plt.show()
     md("""
 ## Every region at once
 
-`roi.roi_means` averages every parcel in one pass over the data, instead of masking the volume
-once per parcel. The result is the same; the loop below is there only to show the difference in
-time.
+`roi.roi_means` averages every parcel in a single pass over the data. The loop below masks the volume once per parcel and gives the same values; it is there only to show the difference in time.
 """),
     code('''
 import time
@@ -791,8 +759,7 @@ ax.set_xlabel("seconds for all parcels")
 plt.show()
 '''),
     md("""
-Sorted by network, the region means of the whole film form a carpet plot of the cortex. The
-coloured strip on the left marks the networks; below it, the mean of each network.
+Sorted by network, the region means of the whole film form a carpet plot of the cortex. The coloured strip on the left marks the networks, and below it is the mean of each network over time.
 """),
     code('''
 Z = runs.zscore(M)
@@ -812,10 +779,7 @@ plt.show()
     md("""
 ## Region by region, and time by time
 
-Two views of the same `(n_regions, T)` matrix. Correlating rows gives functional connectivity:
-which regions rise and fall together over the film. Correlating columns gives the time by time
-matrix: which moments of the film look alike across the cortex. Blocks along its diagonal are
-stretches of stable patterns, which later notebooks segment into states.
+The same `(n_regions, T)` matrix gives two different views. Correlating its rows gives 'functional connectivity', which shows which regions rise and fall together over the film. Correlating its columns gives the time by time matrix, which shows which moments of the film look alike across the cortex. Blocks along its diagonal are stretches of stable patterns, and later notebooks segment these into 'neural states'.
 """),
     code('''
 fc = np.corrcoef(Z)
@@ -843,12 +807,9 @@ plt.show()
     md("""
 ## Regions without data
 
-A parcel can have no voxels with signal, for example when it falls outside the field of view.
-Its row is then NaN: nothing is filled in, so the gap stays visible. Some older code filled such
-rows with small random noise, which then shows up as weak, spurious correlations.
+A parcel can have no voxels with signal, for example when it falls outside the field of view. Its row is then NaN. Nothing is filled in, so the gap stays visible. Some older code filled such rows with small random noise, which then shows up as weak correlations that look like data.
 
-Here one parcel is emptied on purpose to show what happens downstream: its row is grey in the
-carpet and its row and column are grey in the correlation matrix.
+To see what happens downstream, we empty one parcel on purpose. Its row is grey in the carpet plot, and its row and column stay grey in the correlation matrix.
 """),
     code('''
 data = vol.data.copy()
@@ -864,18 +825,16 @@ fc_gap = np.full((N_ROIS, N_ROIS), np.nan)
 fc_gap[np.ix_(ok, ok)] = np.corrcoef(Z_gap[ok])
 
 fig, axes = plt.subplots(1, 2, figsize=(13, 4))
-plotting.carpet(Z_gap[:20], ax=axes[0], tr=TR, title="first 20 parcels: parcel 5 has no data")
+plotting.carpet(Z_gap[:20], ax=axes[0], tr=TR, title="first 20 parcels, with parcel 5 emptied")
 im = axes[1].imshow(fc_gap[:20, :20], cmap=plotting.cmap_with_nan("RdBu_r"), vmin=-1, vmax=1)
 axes[1].set_title("its correlations stay empty", loc="left", fontsize=10)
 plt.colorbar(im, ax=axes[1])
 plt.show()
 '''),
     md("""
-Every function in the series keeps NaN rows in place, so row `k - 1` stays parcel `k`.
-z-scoring keeps them NaN; for a correlation matrix, select the valid rows and put the result
-back at their positions, as above.
+Every function in the series keeps NaN rows in place, so row `k - 1` stays parcel `k`. z-scoring keeps them NaN; for a correlation matrix, we compute it on the valid rows and put the result back at their positions, as above.
 
-Filling the gap with noise instead hides it, and adds correlations that look like data:
+Filling the gap with noise hides it, and the noise then correlates with other parcels by chance.
 """),
     code('''
 rng = np.random.default_rng(0)
@@ -887,17 +846,13 @@ fig, ax = plt.subplots(figsize=(8, 3))
 ax.hist(r_filled[np.isfinite(r_filled)], bins=40, color="tab:red", alpha=0.7)
 ax.set_xlabel("r of the noise-filled parcel with every other parcel")
 ax.set_ylabel("parcels")
-ax.set_title(f"noise filling: |r| up to {np.nanmax(np.abs(r_filled)):.2f} from nothing", loc="left")
+ax.set_title(f"after noise filling, |r| reaches {np.nanmax(np.abs(r_filled)):.2f}", loc="left")
 plt.show()
 '''),
     md("""
 ## Runs
 
-Data from several runs can be kept as a list of arrays or concatenated with `edges`, the
-`[start, stop)` of each run. Anything that works along time takes the edges, so that it never
-mixes runs. Here the two Pixar participants stand in for two runs. z-scoring across the
-concatenation leaves the difference in mean between runs in the data; z-scoring per run
-removes it.
+Data from several runs can be kept as a list of arrays, or concatenated with `edges`, which hold the `[start, stop)` of each run. Anything that works along time takes the edges, so that it never mixes runs. Here the two Pixar participants stand in for two runs. If we z-score across the concatenated data, the difference in mean between runs stays in, and z-scoring per run removes it.
 """),
     code('''
 per_run = []
@@ -915,7 +870,7 @@ fig, axes = plt.subplots(3, 1, figsize=(12, 8), sharex=True)
 axes[0].plot(data[0], color="0.3")
 axes[0].set_title(f"{table.loc[0, 'short_name']}, raw", loc="left", fontsize=10)
 axes[1].plot(across[0], color="tab:orange")
-axes[1].set_title("z-scored across runs: the step between runs stays", loc="left", fontsize=10)
+axes[1].set_title("z-scored across both runs (the step between them stays)", loc="left", fontsize=10)
 axes[2].plot(within[0], color="tab:blue")
 axes[2].set_title("z-scored within each run", loc="left", fontsize=10)
 for ax in axes:
@@ -937,10 +892,7 @@ print("split again:", [b.shape for b in back])
     md("""
 ## Two people, one film
 
-Because both participants watched the same film, their region time series can be compared
-directly: a region that follows the film will rise and fall at the same moments in both. This
-is the idea behind inter-subject correlation, which a later notebook treats properly, with
-nulls; here it is just the correlation per region.
+Both participants watched the same film, so we can compare their region time series directly. A region that follows the film should rise and fall at the same moments in both. This is the idea behind 'inter-subject correlation', which a later notebook treats properly, with nulls; here it is simply the correlation per region.
 """),
     code('''
 a, b = back
@@ -966,9 +918,7 @@ plt.show()
     md("""
 ## Back into a volume
 
-`roi.values_to_volume` paints one value per parcel into the label volume, for saving as a NIfTI
-file. For figures, notebook 05 paints parcel values straight onto the cortical surface, which is
-more accurate than going through a volume.
+`roi.values_to_volume` paints one value per parcel into the label volume, for example to save it as a NIfTI file. For figures, *Maps on the cortical surface* paints parcel values straight onto the cortical surface, which is more accurate than going through a volume.
 """),
     code('''
 vol_map = roi.values_to_volume(r_pair, labels)
@@ -983,10 +933,7 @@ plt.show()
     md("""
 ## Searchlights
 
-A searchlight analysis repeats an analysis in a small sphere around every voxel.
-`roi.searchlight_indices` gives the neighbours of every voxel in a mask once, as indices into
-the `(n_voxels, T)` matrix, so the analysis loop is plain indexing. The example asks how well
-each voxel's time series agrees with its neighbours'.
+A 'searchlight' analysis repeats an analysis in a small sphere around every voxel. `roi.searchlight_indices` finds the neighbours of every voxel in a mask once, as indices into the `(n_voxels, T)` matrix, so the analysis loop itself is plain indexing. As an example, we ask how well each voxel's time series agrees with those of its neighbours.
 """),
     code('''
 cortex = (labels > 0) & roi.has_signal(vol.data)
@@ -1008,25 +955,24 @@ _, im = plotting.montage(vol.data.mean(-1), n_slices=6, overlay=nifti.from_2d(lo
 plt.colorbar(im, ax=axes[1], fraction=0.02)
 plt.show()
 '''),
-    md("Next: notebook 05 draws parcel and voxel maps on the cortical surface."),
+    md("""
+In *Maps on the cortical surface* we draw parcel and voxel maps on the cortex.
+"""),
 ]
 
 # ------------------------------------------------------------------------------------------------
 NB05 = [
     md(f"""
-# 05. Maps on the cortical surface
+# Maps on the cortical surface
 
 {badge("05_surface_maps")}
 
-There are two kinds of brain map, and they need different routes to the surface:
+There are two kinds of brain map, and they need different routes to the surface.
 
-- **Parcel maps**, one value per parcel, are painted through the parcellation's own surface
-  files. Schaefer et al. released the atlas both as a volume and as fsaverage annotation files.
-- **Voxel maps**, one value per voxel, are sampled from the volume onto the surface mesh.
+- **Parcel maps**, with one value per parcel, are painted through the parcellation's own surface files. Schaefer et al. released their atlas both as a volume and as 'annotation' files for the fsaverage surface.
+- **Voxel maps**, with one value per voxel, are sampled from the volume onto the surface mesh.
 
-The common shortcut is to treat a parcel map as a voxel map: paint it into the volumetric atlas,
-then project that volume onto the surface. This notebook measures what that costs, shows where
-it goes wrong, then draws both kinds of map in several ways.
+A common shortcut treats a parcel map as a voxel map, painting it into the volumetric atlas and then projecting that volume onto the surface. In this notebook we measure what that shortcut costs and where it goes wrong, and then draw both kinds of map in several ways.
 """),
     code(SETUP),
     md("## Configuration"),
@@ -1045,11 +991,7 @@ colours = surface.network_colours(N_ROIS, NETWORKS)
     md("""
 ## Why not project the volume
 
-`surface.volume_parcel_mismatch` projects the volumetric atlas onto the fsaverage surface with
-nilearn's `vol_to_surf` and marks every cortical vertex that gets a different parcel from the
-annotation file. The volume and the surface versions of the atlas were drawn separately, and a
-ribbon of voxels does not fall cleanly onto a mesh, so they disagree on a large share of
-vertices. The first call downloads fsaverage and the annotation files.
+`surface.volume_parcel_mismatch` projects the volumetric atlas onto the fsaverage surface with nilearn's `vol_to_surf`, and marks every cortical vertex that ends up with a different parcel from the annotation file. The volume and surface versions of the atlas were drawn separately, and a ribbon of voxels does not fall cleanly onto a mesh, so the two disagree on a large share of vertices. The first call downloads fsaverage and the annotation files.
 """),
     code('''
 mismatch = surface.volume_parcel_mismatch(schaefer.data, schaefer.affine, N_ROIS, NETWORKS)
@@ -1058,12 +1000,11 @@ print(f"vertices with the right parcel through vol_to_surf: {1 - np.nanmean(allv
 
 fig, ax = plt.subplots(figsize=(9, 4))
 surface.plot_vertices(mismatch, ax=ax, cmap="Reds", vmin=0, vmax=1.5, colorbar=False,
-                      title="red: vertices given the wrong parcel (or none) by the shortcut")
+                      title="vertices the shortcut gives the wrong parcel or none (red)")
 plt.show()
 '''),
     md("""
-The errors are not random: they sit along parcel borders and in deep folds, where the cortical
-ribbon is thin compared with a voxel. Per parcel, and per network:
+The errors are not spread at random. They sit along parcel borders and in deep folds, where the cortical ribbon is thin compared with a voxel. Below is the share of wrong vertices per parcel and per network.
 """),
     code('''
 truth = surface.surface_labels(N_ROIS, NETWORKS)
@@ -1081,8 +1022,7 @@ plt.tight_layout()
 plt.show()
 '''),
     md("""
-What it looks like in a real map: the same parcel values (the signal at one TR) drawn both
-ways. The shortcut leaks values across borders and leaves holes.
+In a real map the shortcut leaks values across borders and leaves holes. Here are the same parcel values (the signal at one TR) drawn both ways.
 """),
     code('''
 proj = surface.projected_labels(schaefer.data, schaefer.affine)
@@ -1090,19 +1030,16 @@ values = M[:, 50]
 shortcut = {h: np.where((proj[h] > 0) & (proj[h] <= N_ROIS), values[np.clip(proj[h] - 1, 0, N_ROIS - 1)],
                         np.nan) for h in ("left", "right")}
 fig, axes = plt.subplots(1, 2, figsize=(16, 4))
-surface.plot_vertices(shortcut, ax=axes[0], vmin=-2.5, vmax=2.5, title="shortcut: volume projected")
+surface.plot_vertices(shortcut, ax=axes[0], vmin=-2.5, vmax=2.5, title="shortcut (volume projected)")
 surface.plot_parcels(values, ax=axes[1], vmin=-2.5, vmax=2.5, title="annotation route")
 plt.show()
 '''),
     md("""
-So about three in ten vertices would show another parcel's value, or none. Parcel maps in this
-series therefore always go through the annotation files.
+With the shortcut, about three in ten vertices would show another parcel's value, or none at all. For this reason, parcel maps in this series always go through the annotation files.
 
 ## Parcel maps
 
-`surface.plot_parcels` takes one value per parcel. The first call rasterises the four views and
-caches them; later maps are quick. NaN parcels and the medial wall show the grey anatomy, and
-thin dark lines mark the parcel borders (switch them off with `borders=False`).
+`surface.plot_parcels` takes one value per parcel. The first call renders the four views once and caches them, so later maps are quick. NaN parcels and the medial wall show the grey anatomy, and thin dark lines mark the parcel borders (`borders=False` switches them off).
 """),
     code('''
 fig, axes = plt.subplots(1, 2, figsize=(16, 4))
@@ -1111,7 +1048,7 @@ surface.plot_parcels(M[:, 50], ax=axes[1], title="without borders", label="z", b
 plt.show()
 '''),
     md("""
-Drawing is a lookup per pixel, so many brains fit in one figure: here the film every 40 s.
+Drawing a map is a lookup per pixel, so many brains fit in one figure. Here is the film every 40 s.
 """),
     code('''
 fig, axes = plt.subplots(2, 4, figsize=(17, 6))
@@ -1124,9 +1061,7 @@ plt.show()
     md("""
 ## Colour choices
 
-A diverging map with a symmetric range suits values with a meaningful zero (z, r, differences);
-a sequential map suits values that only go one way (variance, counts). Thresholding hides small
-values by setting them to NaN.
+A diverging colour map with a symmetric range suits values with a meaningful zero (z-scores, correlations, differences), and a sequential one suits values that only go one way (variances, counts). Thresholding hides small values by setting them to NaN.
 """),
     code('''
 sd = np.nanstd(roi.roi_means(vol.data, labels, N_ROIS), axis=1)
@@ -1138,7 +1073,11 @@ surface.plot_parcels(thresholded, ax=axes[2], cmap="RdBu_r", vmin=-2.5, vmax=2.5
                      title="thresholded at |z| > 1.5")
 plt.show()
 '''),
-    md("## Networks and parcel numbers"),
+    md("""
+## Networks and parcel numbers
+
+The networks, and the parcel numbers, which run from 1 to 200 on the left hemisphere and from 201 to 400 on the right.
+"""),
     code('''
 from matplotlib.colors import ListedColormap
 net_names = list(colours)
@@ -1146,7 +1085,7 @@ net_id = np.array([net_names.index(n) for n in table["network"]], float)
 fig, axes = plt.subplots(1, 2, figsize=(16, 4))
 surface.plot_parcels(net_id, ax=axes[0], cmap=ListedColormap([colours[n] for n in net_names]),
                      vmin=-0.5, vmax=len(net_names) - 0.5, colorbar=False,
-                     title="Yeo 7 networks: " + ", ".join(net_names))
+                     title=", ".join(net_names))
 surface.plot_parcels(np.arange(1, N_ROIS + 1, dtype=float), ax=axes[1], cmap="nipy_spectral",
                      vmin=1, vmax=N_ROIS, title="parcel number (left 1 to 200, right 201 to 400)")
 plt.show()
@@ -1154,10 +1093,7 @@ plt.show()
     md("""
 ## Voxel maps
 
-A voxel map has no annotation to go through, so `surface.volume_to_vertices` samples it from the
-volume onto the pial surface with `vol_to_surf` (linear interpolation within 3 mm). The parcel
-problem above does not apply: neighbouring voxels blend smoothly instead of carrying labels. A
-figure made this way should still say how it was made.
+A voxel map has no annotation to go through, so `surface.volume_to_vertices` samples it from the volume onto the pial surface with `vol_to_surf` (linear interpolation within 3 mm). The parcel problem above does not arise here, because neighbouring voxels blend into each other smoothly and carry no labels. A figure made this way should still say how it was made.
 """),
     code('''
 cortex = (labels > 0) & roi.has_signal(vol.data)
@@ -1172,8 +1108,7 @@ surface.plot_vertices(surface.volume_to_vertices(voxel_tsnr, vol.affine), ax=axe
 plt.show()
 '''),
     md("""
-A voxel map and its parcel average side by side: the parcel map is the voxel map smoothed
-within parcels.
+Side by side, a voxel map and its average within parcels show that the parcel map is the voxel map smoothed within each parcel.
 """),
     code('''
 parcel_tsnr = np.array([np.nanmean(voxel_tsnr[labels == k]) for k in range(1, N_ROIS + 1)])
@@ -1185,7 +1120,11 @@ surface.plot_parcels(parcel_tsnr, ax=axes[1], cmap="magma", vmin=0, vmax=lim,
                      title="tSNR averaged within parcels")
 plt.show()
 '''),
-    md("## Saving a figure"),
+    md("""
+## Saving a figure
+
+Every plot is an ordinary matplotlib figure, so `savefig` works as usual.
+"""),
     code('''
 fig, ax = plt.subplots(figsize=(8, 4))
 surface.plot_parcels(M[:, 50], ax=ax, title="TR 50", label="z")
