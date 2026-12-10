@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ._check import transposed_hint
+
 
 def edges_from_lengths(lengths) -> np.ndarray:
     """``(n_runs, 2)`` array of ``[start, stop)`` for runs of the given lengths, in order."""
@@ -34,43 +36,58 @@ def single_run(T: int) -> np.ndarray:
     return edges_from_lengths([T])
 
 
-def check_edges(edges, T: int) -> np.ndarray:
-    """Return ``edges`` as an int array, after checking that the runs tile ``0..T`` in order."""
+def check_edges(edges, T: int, data_shape=None) -> np.ndarray:
+    """``edges`` as an ``(n_runs, 2)`` int array, after checking that the runs tile ``0..T`` in
+    order. ``data_shape`` only improves the error message."""
     edges = np.asarray(edges, int).reshape(-1, 2)
     if edges[0, 0] != 0 or edges[-1, 1] != T or (edges[1:, 0] != edges[:-1, 1]).any() \
             or (edges[:, 1] <= edges[:, 0]).any():
-        raise ValueError(f"Run edges {edges.tolist()} do not tile 0..{T} in order.")
+        hint = transposed_hint(data_shape, int(edges[-1, 1])) if data_shape is not None else ""
+        raise ValueError(f"Run edges {edges.tolist()} do not tile 0..{T} in order.{hint}")
     return edges
 
 
 def concat(runs) -> tuple[np.ndarray, np.ndarray]:
-    """Concatenate per-run ``(n_features, T_run)`` arrays: returns ``(data, edges)``."""
+    """Per-run ``(n_features, T_run)`` arrays -> ``(data (n_features, T_total), edges)``.
+    NaN rows stay NaN."""
     runs = [np.asarray(r) for r in runs]
     if len({r.shape[:-1] for r in runs}) != 1:
-        raise ValueError("All runs need the same number of features.")
+        raise ValueError(f"All runs need the same number of features (rows); got shapes "
+                         f"{[r.shape for r in runs]}. Arrays here are (n_features, T): if the "
+                         "rows are timepoints, pass each run as run.T.")
     return np.concatenate(runs, axis=-1), edges_from_lengths([r.shape[-1] for r in runs])
 
 
 def split(data, edges) -> list[np.ndarray]:
-    """Per-run views of a concatenated ``(..., T)`` array."""
-    edges = check_edges(edges, data.shape[-1])
+    """Concatenated ``(n_features, T_total)`` data -> list of per-run ``(n_features, T_run)``
+    views (no copies)."""
+    data = np.asarray(data)
+    edges = check_edges(edges, data.shape[-1], data.shape)
     return [data[..., a:b] for a, b in edges]
 
 
 def run_index(edges) -> np.ndarray:
-    """Run number (0-based) of every timepoint."""
+    """``(T_total,)`` run number (0-based) of every timepoint."""
     edges = np.asarray(edges, int)
     return np.repeat(np.arange(len(edges)), edges[:, 1] - edges[:, 0])
 
 
-def within_run(t, edges) -> np.ndarray:
-    """True where timepoint indices ``t`` (any shape) fall inside the data; False elsewhere."""
-    t = np.asarray(t)
-    return (t >= 0) & (t < np.asarray(edges)[-1, 1])
+def within_run(t, origin, edges) -> np.ndarray:
+    """True where timepoint indices ``t`` fall in the same run as ``origin`` (both broadcast,
+    e.g. ``t = origin + lag``); False where ``t`` is in another run or outside the data. Use it
+    to drop lagged or shifted samples that would cross a run boundary."""
+    edges = np.asarray(edges, int)
+    t, origin = np.broadcast_arrays(np.asarray(t), np.asarray(origin))
+    idx = run_index(edges)
+    inside = (t >= 0) & (t < edges[-1, 1])
+    out = np.zeros(t.shape, bool)
+    out[inside] = idx[t[inside]] == idx[origin[inside]]
+    return out
 
 
 def zscore(data, edges=None, ddof: int = 0) -> np.ndarray:
-    """z-score every row over time; with ``edges``, separately within each run.
+    """``(n_features, T)`` -> the same, each row z-scored over time; with ``edges``, separately
+    within each run.
 
     ``ddof=0`` divides by the population SD, as ``scipy.stats.zscore`` does. Rows that are NaN
     anywhere, or constant within a run, come back NaN for that run: there is nothing to scale.
@@ -81,7 +98,7 @@ def zscore(data, edges=None, ddof: int = 0) -> np.ndarray:
     if edges is None:
         edges = single_run(x.shape[-1])
     out = np.empty_like(x)
-    for a, b in check_edges(edges, x.shape[-1]):
+    for a, b in check_edges(edges, x.shape[-1], x.shape):
         seg = x[..., a:b]
         sd = seg.std(axis=-1, ddof=ddof, keepdims=True)
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -91,5 +108,6 @@ def zscore(data, edges=None, ddof: int = 0) -> np.ndarray:
 
 
 def valid_rows(data) -> np.ndarray:
-    """True for rows with finite values at every timepoint."""
+    """``(n_features, T)`` -> ``(n_features,)`` boolean, True for rows that are finite at every
+    timepoint (the rows to keep for a correlation matrix)."""
     return np.isfinite(np.asarray(data)).all(axis=-1)

@@ -29,7 +29,9 @@ class Volume:
 
 
 def load(path, dtype=np.float32) -> Volume:
-    """Load a NIfTI file (or nibabel image) fully into memory as ``dtype``."""
+    """Load a NIfTI file (or nibabel image) fully into memory as ``dtype``: a ``Volume`` with
+    ``(x, y, z[, T])`` data, the affine and the TR from the header (check it, see
+    ``header_summary``)."""
     import nibabel as nib
     img = nib.load(str(path)) if isinstance(path, (str, Path)) else path
     data = np.asarray(img.dataobj, dtype=dtype)
@@ -62,7 +64,7 @@ def header_summary(path) -> dict:
 
 
 def brain_mask(data, fraction: float = 0.2) -> np.ndarray:
-    """Quick intensity mask: voxels with finite, varying signal whose mean over time exceeds
+    """``(x, y, z, T)`` -> ``(x, y, z)`` boolean quick intensity mask: voxels with finite, varying signal whose mean over time exceeds
     ``fraction`` of the 98th percentile of all voxel means (the brain is bright, the background
     near zero). Meant for BOLD in scanner units; z-scored data has a mean of zero everywhere, so
     use an atlas mask there (see ``atlas``)."""
@@ -75,15 +77,22 @@ def brain_mask(data, fraction: float = 0.2) -> np.ndarray:
 
 
 def to_2d(data, mask) -> np.ndarray:
-    """``(x, y, z, T)`` data -> ``(n_voxels, T)`` rows for the voxels in a boolean ``mask``,
-    in C order (the order of ``np.flatnonzero(mask)``)."""
-    return np.asarray(data)[np.asarray(mask, bool)]
+    """``(x, y, z, T)`` data -> ``(n_voxels, T)`` rows for the voxels in a boolean ``(x, y, z)``
+    ``mask``, in C order (the order of ``np.flatnonzero(mask)``). NaN voxels stay NaN rows."""
+    data, mask = np.asarray(data), np.asarray(mask, bool)
+    if mask.shape != data.shape[:3]:
+        raise ValueError(f"mask has shape {mask.shape} but the data's grid is {data.shape[:3]}.")
+    return data[mask]
 
 
 def from_2d(values, mask, fill=np.nan) -> np.ndarray:
-    """Rows (or one value per voxel) back into a volume: ``(n_voxels[, T])`` -> ``(x, y, z[, T])``."""
+    """Rows (or one value per voxel) back into a volume: ``(n_voxels[, T])`` -> ``(x, y, z[, T])``,
+    with ``fill`` (NaN) outside the mask. The inverse of ``to_2d`` with the same mask."""
     mask = np.asarray(mask, bool)
     values = np.asarray(values)
+    if values.shape[0] != mask.sum():
+        raise ValueError(f"{values.shape[0]} rows for a mask of {mask.sum()} voxels. Use the "
+                         "mask the rows were taken with (nifti.to_2d).")
     out = np.full(mask.shape + values.shape[1:], fill, dtype=np.result_type(values, float))
     out[mask] = values
     return out

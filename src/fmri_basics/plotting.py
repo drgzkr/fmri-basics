@@ -66,12 +66,13 @@ def montage(volume, n_slices: int = 8, axis: int = 2, overlay=None, ax=None, cma
 
 def carpet(data, ax=None, edges=None, tr: float | None = None, cmap="RdBu_r", vmin=-2.5,
            vmax=2.5, groups=None, group_colours=None, title=None, colorbar: bool = True):
-    """Rows by time as an image (a carpet plot). ``edges`` draws run boundaries; ``groups``
+    """``(n_features, T)`` rows by time as an image (a carpet plot). ``edges`` draws run boundaries; ``groups``
     (one label per row, rows already sorted by group) draws a coloured strip on the left.
     NaN rows show as grey."""
     import matplotlib.pyplot as plt
     ax = _axis(ax)
-    data = np.asarray(data, float)
+    from ._check import features_by_time
+    data = features_by_time(np.asarray(data, float))
     T = data.shape[1]
     extent = [0, T * tr, data.shape[0], 0] if tr else None
     im = ax.imshow(data, aspect="auto", cmap=cmap_with_nan(cmap), vmin=vmin, vmax=vmax,

@@ -18,7 +18,8 @@ SCHAEFER_ROIS = (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)
 
 
 def fetch_schaefer(n_rois: int = 400, networks: int = 7, resolution_mm: int = 2):
-    """Schaefer 2018 atlas in MNI152 space: ``(Volume of int labels, parcel table)``."""
+    """Schaefer 2018 atlas in MNI152 space: ``(Volume of int labels, parcel table)``. Labels are
+    0 outside the cortex and 1..n_rois inside; row ``k - 1`` of the table is parcel ``k``."""
     if n_rois not in SCHAEFER_ROIS or networks not in (7, 17):
         raise ValueError(f"No Schaefer atlas with {n_rois} parcels and {networks} networks.")
     from nilearn import datasets
@@ -63,15 +64,17 @@ def resample_labels(labels, source_affine, target_shape, target_affine) -> np.nd
 
 
 def to_data_grid(atlas: Volume, data: Volume) -> np.ndarray:
-    """The atlas's labels on the grid of ``data`` (a loaded 3-D or 4-D image)."""
+    """The atlas's labels on the grid of ``data`` (a loaded 3-D or 4-D ``Volume``): ``(x, y, z)``
+    ints, by nearest neighbour."""
     return resample_labels(atlas.data, atlas.affine, data.shape3d, data.affine)
 
 
 def network_masks(table: pd.DataFrame, column: str = "network") -> dict[str, np.ndarray]:
-    """Boolean index over parcels for every network, in atlas order of first appearance."""
+    """``{network: (n_parcels,) boolean}`` over the rows of the parcel table, networks in order of
+    first appearance. Index parcel-level arrays with them."""
     return {net: (table[column] == net).to_numpy() for net in dict.fromkeys(table[column])}
 
 
 def parcel_sizes(labels, n_parcels: int) -> np.ndarray:
-    """Number of voxels in each parcel (index 0 = parcel 1)."""
+    """``(n_parcels,)`` number of voxels in each parcel of a label volume (index 0 = parcel 1)."""
     return np.bincount(np.asarray(labels).ravel(), minlength=n_parcels + 1)[1:n_parcels + 1]

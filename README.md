@@ -37,10 +37,11 @@ The notebooks do this themselves in Colab. For GSBS (later notebooks), add the `
 
 ```bash
 pip install -e ".[dev]"
+python tools/check.py                # tests, docstrings, function index, notebooks, prose
 pytest                               # unit tests, no downloads
 python tools/build_notebooks.py      # notebooks are written from this script
 python tools/run_notebooks.py        # run them all top to bottom
 python tools/notebook_edits.py       # what was edited by hand since the last build
 ```
 
-Notebooks are committed without outputs. If you edit a built notebook directly, for example in Colab, the builder keeps your version, and `tools/notebook_edits.py` lists your changes so they can be carried into the builder.
+Every function is listed with its signature and the tutorials that use it in [docs/API.md](docs/API.md). Notebooks are committed without outputs. If you edit a built notebook directly, for example in Colab, the builder keeps your version, and `tools/notebook_edits.py` lists your changes so they can be carried into the builder.

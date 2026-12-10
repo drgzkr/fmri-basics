@@ -93,7 +93,9 @@ def parcels_to_vertices(values, n_rois: int = 400, networks: int = 7, mesh: str 
     medial wall and on NaN parcels."""
     values = np.asarray(values, float)
     if values.shape != (n_rois,):
-        raise ValueError(f"Expected {n_rois} parcel values, got shape {values.shape}.")
+        raise ValueError(f"Expected {n_rois} parcel values, got shape {values.shape}. For "
+                         "another Schaefer atlas pass n_rois (and networks); for a time series, "
+                         "pass one column.")
     out = {}
     for hemi, lab in surface_labels(n_rois, networks, mesh).items():
         tex = np.full(lab.shape, np.nan)

@@ -163,3 +163,28 @@ def test_show_prints_source(capsys):
     show(roi.roi_means)
     out = capsys.readouterr().out
     assert "def roi_means" in out and "roi.py" in out
+
+
+def test_errors_say_what_to_do():
+    import pytest
+    from fmri_basics import nifti, roi, runs
+    rng = np.random.default_rng(0)
+    data = rng.normal(size=(4, 4, 4, 10))
+    labels = np.ones((4, 4, 4), int)
+    with pytest.raises(ValueError, match="atlas.to_data_grid"):
+        roi.roi_means(data, np.ones((5, 4, 4), int))
+    with pytest.raises(ValueError, match="4-D"):
+        roi.roi_means(data[..., 0], labels)
+    ts = rng.normal(size=(10, 3))                     # (T, n_features) by mistake
+    with pytest.raises(ValueError, match=r"data\.T"):
+        runs.zscore(ts, edges=[[0, 5], [5, 10]])
+    with pytest.raises(ValueError, match="to_2d"):
+        nifti.from_2d(np.zeros(5), labels > 0)
+
+
+def test_within_run():
+    from fmri_basics import runs
+    edges = [[0, 5], [5, 10]]
+    t0 = np.array([3, 4, 6, 9])
+    assert runs.within_run(t0 + 1, t0, edges).tolist() == [True, False, True, False]
+    assert runs.within_run(t0 - 4, t0, edges).tolist() == [False, True, False, True]
