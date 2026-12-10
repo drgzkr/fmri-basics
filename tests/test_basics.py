@@ -130,3 +130,29 @@ def test_searchlight_neighbourhoods():
     nb = roi.searchlight_indices(mask, 1.0)
     centre = 13  # (1, 1, 1) in C order
     assert len(nb[centre]) == 7 and len(nb[0]) == 4
+
+
+def test_constant_voxels_have_no_signal(toy):
+    data, labels = toy
+    data = data.copy()
+    data[2, 0, 0] = 7.0                       # a constant voxel inside parcel 2
+    assert roi.roi_voxel_counts(data, labels, 3).tolist() == [39, 39, 0]
+    assert len(roi.roi_voxels(data, labels, 2)) == 39
+
+
+# plotting helpers (pure functions) ------------------------------------------------------------
+
+def test_network_order_and_block_means():
+    from fmri_basics import plotting
+    nets = np.array(["B", "A", "B", "A", "C"])
+    idx, sorted_nets = plotting.network_order(nets)
+    assert idx.tolist() == [0, 2, 1, 3, 4]
+    assert sorted_nets.tolist() == ["B", "B", "A", "A", "C"]
+    m = np.arange(25, dtype=float).reshape(5, 5)
+    m[4] = np.nan                              # a NaN row is ignored, not propagated
+    names, blocks = plotting.block_means(m, nets)
+    assert names == ["B", "A", "C"]
+    assert blocks[0, 0] == np.mean([m[0, 2], m[2, 0]])
+    assert np.isnan(blocks[2, 2])
+    _, means, counts = plotting.network_means(np.array([1.0, 2, 3, np.nan, 5]), nets)
+    assert means.tolist() == [2.0, 2.0, 5.0] and counts.tolist() == [2, 1, 1]

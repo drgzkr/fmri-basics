@@ -286,22 +286,38 @@ def plot_vertices(vertex_values: dict, ax=None, cmap="RdBu_r", vmin=None, vmax=N
     return _draw(img, lo, hi, cmap, ax, title, colorbar, label)
 
 
-def volume_parcel_agreement(atlas_volume, affine, n_rois: int = 400, networks: int = 7,
-                            mesh: str = "fsaverage") -> float:
-    """Share of cortical vertices that get the right parcel when the volumetric atlas is
-    projected with ``vol_to_surf`` (nearest label among the samples), against the annotation.
-    This is the check behind the choice of the annotation route."""
+def projected_labels(atlas_volume, affine, mesh: str = "fsaverage") -> dict:
+    """Parcel id per vertex obtained the shortcut way: the volumetric atlas sampled onto the pial
+    surface with ``vol_to_surf`` (most frequent label among the samples). For comparison with
+    ``surface_labels`` only; do not use it for figures."""
     import nibabel as nib
     from nilearn import datasets, surface
     pial = datasets.load_fsaverage(mesh)["pial"]
     img = nib.Nifti1Image(np.asarray(atlas_volume, np.float32), affine)
-    truth = surface_labels(n_rois, networks, mesh)
-    hits = total = 0
+    out = {}
     for hemi in ("left", "right"):
         part = pial.parts[hemi]
         proj = surface.vol_to_surf(img, (np.asarray(part.coordinates), np.asarray(part.faces)),
                                    interpolation="nearest_most_frequent")
-        cortex = truth[hemi] > 0
-        hits += int((np.rint(proj[cortex]).astype(int) == truth[hemi][cortex]).sum())
-        total += int(cortex.sum())
-    return hits / total
+        out[hemi] = np.rint(np.nan_to_num(proj)).astype(np.int32)
+    return out
+
+
+def volume_parcel_mismatch(atlas_volume, affine, n_rois: int = 400, networks: int = 7,
+                           mesh: str = "fsaverage") -> dict:
+    """Per vertex: 1 where the shortcut (``projected_labels``) gives a different parcel from the
+    annotation, 0 where it agrees, NaN on the medial wall."""
+    truth = surface_labels(n_rois, networks, mesh)
+    proj = projected_labels(atlas_volume, affine, mesh)
+    return {h: np.where(truth[h] > 0, (proj[h] != truth[h]).astype(float), np.nan)
+            for h in ("left", "right")}
+
+
+def volume_parcel_agreement(atlas_volume, affine, n_rois: int = 400, networks: int = 7,
+                            mesh: str = "fsaverage") -> float:
+    """Share of cortical vertices that get the right parcel when the volumetric atlas is
+    projected with ``vol_to_surf``, against the annotation. This is the check behind the choice
+    of the annotation route."""
+    mm = volume_parcel_mismatch(atlas_volume, affine, n_rois, networks, mesh)
+    allv = np.concatenate([mm["left"], mm["right"]])
+    return float(1 - np.nanmean(allv))

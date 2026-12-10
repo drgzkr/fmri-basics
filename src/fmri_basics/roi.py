@@ -1,8 +1,8 @@
 """Region data: voxels of one region, region means for the whole brain, and back to volumes.
 
 All functions take the 4-D data as a ``(x, y, z, T)`` array and the atlas as an integer label
-volume on the same grid (see ``atlas.to_data_grid``). Voxels without signal (all zero, or not
-finite) are left out of every region. A region with no voxels left gets a NaN row, so row
+volume on the same grid (see ``atlas.to_data_grid``). Voxels without signal (constant, such as all
+zero, or not finite) are left out of every region. A region with no voxels left gets a NaN row, so row
 ``k - 1`` is always parcel ``k``.
 """
 from __future__ import annotations
@@ -11,14 +11,15 @@ import numpy as np
 
 
 def has_signal(data) -> np.ndarray:
-    """Voxels whose time series is finite and not all zero: ``(x, y, z)`` boolean."""
+    """Voxels whose time series is finite everywhere and varies (not constant, which includes
+    all zero): ``(x, y, z)`` boolean."""
     d = np.asarray(data)
-    return np.isfinite(d).all(axis=-1) & (d != 0).any(axis=-1)
+    return np.isfinite(d).all(axis=-1) & (d.max(axis=-1) > d.min(axis=-1))
 
 
 def roi_voxels(data, labels, roi: int, clean: bool = True) -> np.ndarray:
     """``(n_voxels, T)`` time series of the voxels labelled ``roi``; ``clean`` drops voxels
-    without signal."""
+    without signal (constant or not finite)."""
     mask = np.asarray(labels) == roi
     if clean:
         mask &= has_signal(data)

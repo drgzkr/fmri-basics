@@ -1,0 +1,198 @@
+"""Figure helpers that recur across the tutorials: slice montages, carpet plots, matrices sorted
+by network, and per-network summaries. Everything draws on a matplotlib axis and returns it.
+
+NaN is drawn as background in every image, so missing parcels and voxels stay visible.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+
+def _axis(ax):
+    import matplotlib.pyplot as plt
+    return ax if ax is not None else plt.gca()
+
+
+def cmap_with_nan(cmap, colour="0.85"):
+    """A copy of a colour map that draws NaN in ``colour`` (light grey by default)."""
+    import matplotlib as mpl
+    cm = (mpl.colormaps[cmap] if isinstance(cmap, str) else cmap).copy()
+    cm.set_bad(colour)
+    return cm
+
+
+def montage(volume, n_slices: int = 8, axis: int = 2, overlay=None, ax=None, cmap="gray",
+            overlay_cmap="RdBu_r", vmin=None, vmax=None, overlay_vmin=None, overlay_vmax=None,
+            overlay_alpha: float = 0.8, slices=None, columns: int | None = None, title=None):
+    """Evenly spaced slices of a 3-D ``volume`` tiled into one image, with an optional 3-D
+    ``overlay`` drawn on top (NaN and 0 in the overlay are transparent). Slices span the part of
+    the volume (or of the overlay, if given) where there is substantial content. ``axis`` 2 gives
+    axial slices, 1 coronal, 0 sagittal. Returns the axis and the overlay image (for a colour
+    bar), or None."""
+    ax = _axis(ax)
+    vol = np.asarray(volume, float)
+    if slices is None:
+        ref = np.abs(np.nan_to_num(np.asarray(overlay, float) if overlay is not None else vol))
+        content = ref > 0.2 * np.percentile(ref[ref > 0], 98) if (ref > 0).any() else ref >= 0
+        amount = content.sum(axis=tuple(i for i in range(3) if i != axis))
+        nz = np.flatnonzero(amount > 0.1 * amount.max())
+        lo, hi = (nz[0], nz[-1]) if len(nz) else (0, vol.shape[axis] - 1)
+        slices = np.linspace(lo, hi, n_slices).round().astype(int)
+    columns = columns or len(slices)
+    rows = int(np.ceil(len(slices) / columns))
+
+    def tile(v):
+        sl = [np.rot90(np.take(v, s, axis=axis)) for s in slices]
+        h, w = sl[0].shape
+        out = np.full((rows * h, columns * w), np.nan)
+        for i, s in enumerate(sl):
+            r, c = divmod(i, columns)
+            out[r * h:(r + 1) * h, c * w:(c + 1) * w] = s
+        return out
+
+    ax.imshow(tile(vol), cmap=cmap_with_nan(cmap, "black"), vmin=vmin, vmax=vmax,
+              interpolation="nearest")
+    im = None
+    if overlay is not None:
+        ov = tile(np.asarray(overlay, float))
+        ov = np.where(ov == 0, np.nan, ov)
+        im = ax.imshow(ov, cmap=overlay_cmap, vmin=overlay_vmin, vmax=overlay_vmax,
+                       alpha=overlay_alpha, interpolation="nearest")
+    ax.set_axis_off()
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    return ax, im
+
+
+def carpet(data, ax=None, edges=None, tr: float | None = None, cmap="RdBu_r", vmin=-2.5,
+           vmax=2.5, groups=None, group_colours=None, title=None, colorbar: bool = True):
+    """Rows by time as an image (a carpet plot). ``edges`` draws run boundaries; ``groups``
+    (one label per row, rows already sorted by group) draws a coloured strip on the left.
+    NaN rows show as grey."""
+    import matplotlib.pyplot as plt
+    ax = _axis(ax)
+    data = np.asarray(data, float)
+    T = data.shape[1]
+    extent = [0, T * tr, data.shape[0], 0] if tr else None
+    im = ax.imshow(data, aspect="auto", cmap=cmap_with_nan(cmap), vmin=vmin, vmax=vmax,
+                   interpolation="nearest", extent=extent)
+    if edges is not None:
+        for a, _ in np.asarray(edges)[1:]:
+            ax.axvline(a * (tr or 1) - (0 if tr else 0.5), color="k", lw=1)
+    if groups is not None:
+        _group_strip(ax, groups, group_colours, horizontal=False)
+    ax.set_xlabel("time (s)" if tr else "time (TR)")
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    if colorbar:
+        plt.colorbar(im, ax=ax, fraction=0.03, pad=0.01)
+    return ax
+
+
+def _group_bounds(groups):
+    groups = np.asarray(groups)
+    change = np.flatnonzero(groups[1:] != groups[:-1]) + 1
+    starts = np.r_[0, change]
+    stops = np.r_[change, len(groups)]
+    return [(groups[a], a, b) for a, b in zip(starts, stops)]
+
+
+def _group_strip(ax, groups, colours, horizontal):
+    from matplotlib.patches import Rectangle
+    trans = ax.get_yaxis_transform() if not horizontal else ax.get_xaxis_transform()
+    for name, a, b in _group_bounds(groups):
+        c = (colours or {}).get(name, "0.5")
+        if horizontal:
+            ax.add_patch(Rectangle((a - 0.5, 1.0), b - a, 0.03, transform=trans, color=c,
+                                   clip_on=False))
+        else:
+            ax.add_patch(Rectangle((-0.03, a - 0.5), 0.03, b - a, transform=trans, color=c,
+                                   clip_on=False))
+
+
+def network_order(networks):
+    """Indices that sort parcels by network (networks in order of first appearance), keeping the
+    atlas order within each network; and the sorted network labels."""
+    networks = np.asarray(networks)
+    first = {n: i for i, n in reversed(list(enumerate(networks)))}
+    idx = np.array(sorted(range(len(networks)), key=lambda i: (first[networks[i]], i)))
+    return idx, networks[idx]
+
+
+def matrix_by_network(matrix, networks, ax=None, cmap="RdBu_r", vmin=-1, vmax=1, colours=None,
+                      title=None, colorbar: bool = True, label=None):
+    """A parcel by parcel matrix sorted by network, with network boundaries and names.
+    NaN rows and columns show as grey."""
+    import matplotlib.pyplot as plt
+    ax = _axis(ax)
+    idx, sorted_nets = network_order(networks)
+    m = np.asarray(matrix, float)[np.ix_(idx, idx)]
+    im = ax.imshow(m, cmap=cmap_with_nan(cmap), vmin=vmin, vmax=vmax, interpolation="nearest")
+    ticks = []
+    for name, a, b in _group_bounds(sorted_nets):
+        ax.axhline(a - 0.5, color="k", lw=0.6)
+        ax.axvline(a - 0.5, color="k", lw=0.6)
+        ticks.append(((a + b - 1) / 2, name))
+    ax.set_xticks([t for t, _ in ticks])
+    ax.set_xticklabels([n for _, n in ticks], rotation=90, fontsize=8)
+    ax.set_yticks([t for t, _ in ticks])
+    ax.set_yticklabels([n for _, n in ticks], fontsize=8)
+    if colours:
+        _group_strip(ax, sorted_nets, colours, horizontal=False)
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    if colorbar:
+        cb = plt.colorbar(im, ax=ax, fraction=0.04, pad=0.02)
+        if label:
+            cb.set_label(label)
+    return ax
+
+
+def network_means(values, networks):
+    """Mean of a per-parcel value within each network (NaN parcels ignored):
+    ``(names, means, counts of parcels with a value)``."""
+    values = np.asarray(values, float)
+    networks = np.asarray(networks)
+    names = list(dict.fromkeys(networks))
+    means = np.array([np.nanmean(values[networks == n]) if np.isfinite(values[networks == n]).any()
+                      else np.nan for n in names])
+    counts = np.array([np.isfinite(values[networks == n]).sum() for n in names])
+    return names, means, counts
+
+
+def block_means(matrix, networks):
+    """Network by network mean of a parcel by parcel matrix (diagonal and NaN left out)."""
+    m = np.array(matrix, float)
+    np.fill_diagonal(m, np.nan)
+    networks = np.asarray(networks)
+    names = list(dict.fromkeys(networks))
+    out = np.full((len(names), len(names)), np.nan)
+    for i, a in enumerate(names):
+        for j, b in enumerate(names):
+            block = m[np.ix_(networks == a, networks == b)]
+            if np.isfinite(block).any():
+                out[i, j] = np.nanmean(block)
+    return names, out
+
+
+def network_bars(values, networks, ax=None, colours=None, title=None, xlabel=None):
+    """Horizontal bars of the per-network mean of a per-parcel value, with each parcel as a dot."""
+    ax = _axis(ax)
+    values = np.asarray(values, float)
+    networks = np.asarray(networks)
+    names, means, _ = network_means(values, networks)
+    rng = np.random.default_rng(0)
+    for i, (n, m) in enumerate(zip(names, means)):
+        c = (colours or {}).get(n, "0.5")
+        ax.barh(i, m, color=c, alpha=0.7)
+        v = values[networks == n]
+        ax.scatter(v, i + rng.uniform(-0.25, 0.25, len(v)), s=6, color="k", alpha=0.5, lw=0)
+    ax.set_yticks(range(len(names)))
+    ax.set_yticklabels(names)
+    ax.invert_yaxis()
+    ax.axvline(0, color="k", lw=0.6)
+    if xlabel:
+        ax.set_xlabel(xlabel)
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    return ax

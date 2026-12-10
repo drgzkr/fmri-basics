@@ -9,7 +9,7 @@ Conventions, everywhere in the package:
   parcel ``k``. Every function says what it does with NaN rows.
 - nilearn is used only to fetch datasets and atlases and to load surface meshes.
 
-The package name is a working name (see the project's decision D1).
+
 """
 from . import runs, nifti, atlas, roi  # noqa: F401  (light; surface and datasets load on use)
 
