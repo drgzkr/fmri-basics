@@ -6,13 +6,24 @@ Notebooks are committed without outputs, so that nothing from the machine that r
 user names) ends up in the repository. Run them in Colab, or locally with
 ``tools/run_notebooks.py`` to check that they still run top to bottom.
 
+Before the first use of each package function in a notebook, ``write`` adds a cell that shows
+its code with ``fmri_basics.show``, so readers see what they are calling. Analysis functions are
+shown open; plotting, download and surface-drawing helpers are collapsed to one line.
+
+Dora gives feedback by editing the built notebooks in Colab. Each notebook carries a hash of the
+cells as built, so this script refuses to overwrite a notebook that was edited since; read the
+edits with ``tools/notebook_edits.py``, carry them into the cell lists here, then rebuild with
+``--force``.
+
 Writing in the markdown cells follows Dora's voice (see the repository's CLAUDE.md): British
 English, "we" for what we do together, "you" for the reader, "I" for his own judgements; no em
 dashes, no colons that set up an elaboration, no forced contrasts, no numbered references to
 other notebooks (refer to them by title). Paragraphs may be wrapped here for readability; ``md``
 joins them so that every paragraph is a single line in the notebook.
 """
+import hashlib
 import re
+import sys
 from pathlib import Path
 
 import nbformat as nbf
@@ -64,9 +75,15 @@ except ImportError:
     %pip install -q "fmri-basics @ git+https://github.com/{REPO}@{BRANCH}"
     import fmri_basics
 
+from fmri_basics import show
+
 import numpy as np
 import matplotlib.pyplot as plt
 '''
+
+SHOW_NOTE = """
+Before we use a function from the package for the first time, a cell shows its code, so you can see what you are calling. The plotting and download helpers are folded into one line, which you can click to open. Every function takes and returns plain numpy arrays and DataFrames, so to adapt one to your own aim you can copy its code into a cell, change it, and call your version instead.
+"""
 
 DRIVE = '''
 # Optional, Colab only. Keeps downloads on Google Drive so they survive the session.
@@ -80,14 +97,86 @@ if KEEP_ON_DRIVE:
 '''
 
 
-def write(name, cells):
+MODULES = ("runs", "nifti", "atlas", "roi", "surface", "plotting", "datasets")
+_CALL = re.compile(r"\b(" + "|".join(MODULES) + r")\.([A-Za-z]\w*)\s*\(")
+_FOLDED_MODULES = {"plotting", "datasets"}
+_FOLDED_PREFIXES = ("plot_", "render", "network_colours")
+
+
+def _is_function(module, name):
+    import importlib
+    obj = getattr(importlib.import_module(f"fmri_basics.{module}"), name, None)
+    return callable(obj) and getattr(obj, "__module__", "").startswith("fmri_basics")
+
+
+def _show_cell(calls):
+    open_ = [f"{m}.{n}" for m, n in calls if not (m in _FOLDED_MODULES or n.startswith(_FOLDED_PREFIXES))]
+    folded = [f"{m}.{n}" for m, n in calls if f"{m}.{n}" not in open_]
+    lines = []
+    if open_:
+        lines.append(f"show({', '.join(open_)})")
+    if folded:
+        lines.append(f"show({', '.join(folded)}, collapsed=True)")
+    return nbf.v4.new_code_cell("\n".join(lines))
+
+
+def with_code_shown(cells):
+    """Insert a ``show`` cell before the first use of each package function (after it, when the
+    same cell imports the module), and the note that explains these cells after the setup."""
+    out, seen = [], set()
+    for cell in cells:
+        if cell.cell_type != "code" or cell.source in (SETUP.strip("\n"), DRIVE.strip("\n")):
+            out.append(cell)
+            if cell.cell_type == "code" and cell.source == SETUP.strip("\n"):
+                out.append(md(SHOW_NOTE))
+            continue
+        new = []
+        for m, n in _CALL.findall(cell.source):
+            if (m, n) not in seen and _is_function(m, n):
+                seen.add((m, n))
+                new.append((m, n))
+        if not new:
+            out.append(cell)
+        elif "from fmri_basics import" in cell.source:
+            out += [cell, _show_cell(new)]
+        else:
+            out += [_show_cell(new), cell]
+    return out
+
+
+def source_hash(nb) -> str:
+    text = "\x00".join(f"{c.cell_type}:{c.source}" for c in nb.cells)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def build(name, cells):
     nb = nbf.v4.new_notebook()
-    nb.cells = cells
+    nb.cells = with_code_shown(cells)
     nb.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
     nb.metadata["colab"] = {"provenance": []}
+    nb.metadata["fmri_basics"] = {"built_hash": source_hash(nb)}
+    return nb
+
+
+def edited_since_build(nb) -> bool:
+    """True when a notebook's cells differ from the ones it was built with."""
+    return nb.metadata.get("fmri_basics", {}).get("built_hash") != source_hash(nb)
+
+
+def write(name, cells, force=False):
+    nb = build(name, cells)
     path = ROOT / "notebooks" / f"{name}.ipynb"
+    if path.exists() and not force:
+        old = nbf.read(path, as_version=4)
+        if edited_since_build(old) and source_hash(old) != source_hash(nb):
+            print(f"kept  {path.relative_to(ROOT)}: edited since it was built "
+                  "(see tools/notebook_edits.py; --force overwrites)")
+            return
     nbf.write(nb, path)
     print("wrote", path.relative_to(ROOT))
+
+
+NOTEBOOKS = {}   # name -> cell list, filled at the end of this file
 
 
 # ------------------------------------------------------------------------------------------------
@@ -1143,9 +1232,15 @@ print("saved", out.name)
 ]
 
 
+NOTEBOOKS.update({
+    "00_getting_the_data": NB00,
+    "01_nifti_as_numpy": NB01,
+    "02_atlases": NB02,
+    "03_region_data": NB03,
+    "05_surface_maps": NB05,
+})
+
 if __name__ == "__main__":
-    write("00_getting_the_data", NB00)
-    write("01_nifti_as_numpy", NB01)
-    write("02_atlases", NB02)
-    write("03_region_data", NB03)
-    write("05_surface_maps", NB05)
+    force = "--force" in sys.argv
+    for name, cells in NOTEBOOKS.items():
+        write(name, cells, force=force)

@@ -12,5 +12,6 @@ Conventions, everywhere in the package:
 
 """
 from . import runs, nifti, atlas, roi  # noqa: F401  (light; surface and datasets load on use)
+from ._show import show  # noqa: F401
 
 __version__ = "0.1.0.dev0"

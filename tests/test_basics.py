@@ -156,3 +156,10 @@ def test_network_order_and_block_means():
     assert np.isnan(blocks[2, 2])
     _, means, counts = plotting.network_means(np.array([1.0, 2, 3, np.nan, 5]), nets)
     assert means.tolist() == [2.0, 2.0, 5.0] and counts.tolist() == [2, 1, 1]
+
+
+def test_show_prints_source(capsys):
+    from fmri_basics import show, roi
+    show(roi.roi_means)
+    out = capsys.readouterr().out
+    assert "def roi_means" in out and "roi.py" in out
