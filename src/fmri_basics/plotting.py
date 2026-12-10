@@ -16,9 +16,7 @@ def _axis(ax):
 def cmap_with_nan(cmap, colour="0.85"):
     """A copy of a colour map that draws NaN in ``colour`` (light grey by default)."""
     import matplotlib as mpl
-    cm = (mpl.colormaps[cmap] if isinstance(cmap, str) else cmap).copy()
-    cm.set_bad(colour)
-    return cm
+    return (mpl.colormaps[cmap] if isinstance(cmap, str) else cmap).with_extremes(bad=colour)
 
 
 def montage(volume, n_slices: int = 8, axis: int = 2, overlay=None, ax=None, cmap="gray",
@@ -197,3 +195,106 @@ def network_bars(values, networks, ax=None, colours=None, title=None, xlabel=Non
     if title:
         ax.set_title(title, fontsize=10, loc="left")
     return ax
+
+
+def _state_boxes(ax, bounds, T, colour, lw, offset=0.0, scale=1.0):
+    from matplotlib.patches import Rectangle
+    from .states import edges
+    for a, b in edges(bounds, T):
+        ax.add_patch(Rectangle(((a - 0.5) * scale + offset, (a - 0.5) * scale + offset),
+                               (b - a) * scale, (b - a) * scale, edgecolor=colour,
+                               facecolor="none", lw=lw))
+
+
+def time_by_time(data, bounds=None, ax=None, tr: float | None = None, cmap="RdBu_r",
+                 box_colour="k", lw: float = 1.0, title=None, colorbar: bool = True):
+    """Correlation between the patterns at every pair of timepoints, ``(T, T)``, drawn from
+    ``(n_features, T)`` data, with a box along the diagonal for every state when ``bounds`` is
+    given (a ``(T,)`` vector as GSBS returns it, or a list of boundary timepoints). Rows are
+    z-scored first, so that the mean differences between features do not dominate; NaN rows are
+    left out. Rewritten from ``GSBS.plot_time_by_time_corr_mtx`` in the statesegmentation fork.
+    Returns ``(ax, matrix)``."""
+    import matplotlib.pyplot as plt
+    from ._check import features_by_time
+    from .runs import zscore
+    ax = _axis(ax)
+    x = features_by_time(np.asarray(data, float))
+    x = zscore(x[~np.isnan(x).any(axis=1)])
+    T = x.shape[1]
+    m = np.corrcoef(x.T)
+    scale = tr or 1
+    extent = [-0.5 * scale, (T - 0.5) * scale, (T - 0.5) * scale, -0.5 * scale]
+    im = ax.imshow(m, cmap=cmap, vmin=-1, vmax=1, interpolation="nearest", extent=extent)
+    if bounds is not None:
+        _state_boxes(ax, bounds, T, box_colour, lw, scale=scale)
+    label = "time (s)" if tr else "time (TR)"
+    ax.set_xlabel(label)
+    ax.set_ylabel(label)
+    if title:
+        ax.set_title(title, fontsize=10, loc="left")
+    if colorbar:
+        plt.colorbar(im, ax=ax, fraction=0.046, pad=0.02, label="r")
+    return ax, m
+
+
+def segmentation(data, bounds, strengths=None, tdists=None, tr: float | None = None,
+                 groups=None, group_colours=None, title=None):
+    """A summary figure of one segmentation of ``(n_features, T)`` data, after
+    ``GSBS.plot_summary`` in the statesegmentation fork, from plain arrays.
+
+    Top left, the fit for every number of states (``tdists``, as ``GSBS.tdists``, where index k
+    holds the fit for k states), when given; top right, the time-by-time correlations with a box
+    per state; then the data with the boundaries and their strengths; then every timepoint
+    replaced by the mean pattern of its state, which is what the segmentation keeps of the data.
+    ``strengths`` defaults to ``states.strengths``. Rows are z-scored for display; NaN rows are
+    left out. Returns the figure."""
+    import matplotlib.pyplot as plt
+    from . import states
+    from ._check import features_by_time
+    from .runs import zscore
+    x = features_by_time(np.asarray(data, float))
+    ok = ~np.isnan(x).any(axis=1)
+    x = zscore(x[ok])
+    if groups is not None:
+        groups = np.asarray(groups)[ok]
+    T = x.shape[1]
+    b = states.as_vector(bounds, T)
+    s = states.strengths(x, b) if strengths is None else np.asarray(strengths, float)
+    lab = states.labels(b)
+    fit = states.patterns(x, b)[:, lab - 1]
+    scale = tr or 1
+    t_bounds = np.flatnonzero(b) * scale - 0.5 * scale
+
+    fig = plt.figure(figsize=(12, 9), layout="constrained")
+    grid = fig.add_gridspec(3, 2, height_ratios=[2.2, 1, 1])
+    ax_k = fig.add_subplot(grid[0, 0])
+    ax_tt = fig.add_subplot(grid[0, 1])
+    ax_x = fig.add_subplot(grid[1, :])
+    ax_p = fig.add_subplot(grid[2, :], sharex=ax_x)
+    if tdists is not None:
+        td = np.asarray(tdists, float)
+        ks = np.arange(len(td))
+        keep = td != 0
+        ax_k.plot(ks[keep], td[keep], color="0.3")
+        best = int(ks[keep][np.argmax(td[keep])])
+        ax_k.axvline(best, color="tab:red", lw=1)
+        ax_k.axvline(b.sum() + 1, color="tab:blue", lw=1, ls="--")
+        ax_k.set_title(f"fit for every number of states (best {best}; shown {b.sum() + 1}, dashed)",
+                       loc="left", fontsize=10)
+        ax_k.set_xlabel("number of states")
+        ax_k.set_ylabel("t-distance")
+    else:
+        ax_k.set_axis_off()
+    time_by_time(x, b, ax=ax_tt, tr=tr, box_colour="k", title=f"time by time, {b.sum() + 1} states")
+    for ax, m, name in ((ax_x, x, "data, z-scored"), (ax_p, fit, "each timepoint as its state's mean pattern")):
+        carpet(m, ax=ax, tr=tr, groups=groups, group_colours=group_colours, colorbar=False, title=name)
+        for tb in t_bounds:
+            ax.axvline(tb, color="k", lw=0.6, alpha=0.6)
+    right = ax_x.twinx()
+    right.vlines(t_bounds, 0, s[b], color="tab:orange", lw=2)
+    right.set_ylim(0, max(1.0, float(s.max()) * 1.05) if s.any() else 1)
+    right.set_ylabel("boundary\nstrength", color="tab:orange", fontsize=8)
+    ax_x.set_xlabel("")
+    if title:
+        fig.suptitle(title, x=0.01, ha="left")
+    return fig

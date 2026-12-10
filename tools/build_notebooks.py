@@ -97,9 +97,10 @@ if KEEP_ON_DRIVE:
 '''
 
 
-MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "surface", "plotting", "datasets")
+MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "surface", "plotting",
+           "animate", "interactive", "datasets")
 _CALL = re.compile(r"\b(" + "|".join(MODULES) + r")\.([A-Za-z]\w*)\s*\(")
-_FOLDED_MODULES = {"plotting", "datasets"}
+_FOLDED_MODULES = {"plotting", "datasets", "animate", "interactive"}
 _FOLDED_PREFIXES = ("plot_", "render", "network_colours")
 
 
@@ -1755,6 +1756,209 @@ fig.savefig(out, dpi=200, bbox_inches="tight")
 plt.close(fig)
 print("saved", out.name)
 '''),
+    md("""
+In *Animations and interactive figures* we put these maps in motion and make figures to explore by hand.
+"""),
+]
+
+# ------------------------------------------------------------------------------------------------
+NB06B = [
+    md(f"""
+# Animations and interactive figures
+
+{badge("06b_animations_and_interactive")}
+
+A film unfolds over time, and so does the brain's response to it, but a printed figure shows one moment or one average. In this notebook we put brain maps in motion and make figures that can be explored by hand. We cover:
+
+- drawing many surface maps quickly, as small multiples or as the frames of a movie
+- a movie of the response to the film on the cortical surface, shown in the notebook and saved as MP4 or GIF
+- movies of anything else, from a function that draws one frame
+- sliders and play buttons with ipywidgets
+- hover and zoom with plotly
+- figures of a state segmentation, rewritten from the plots in the GSBS object of the `statesegmentation` package
+
+We use the Pixar data again, averaged over ten adults, since the shared response to the film is clearer in a group average than in one person.
+"""),
+    code(SETUP),
+    md("## Configuration"),
+    code('''
+import pandas as pd
+from fmri_basics import animate, atlas, clean, datasets, interactive, nifti, plotting, roi, runs, surface
+
+N_ROIS = 400
+N_SUBJECTS = 10
+CUTOFF_S = 128
+
+pixar = datasets.pixar(n_subjects=N_SUBJECTS, age_group="adult")
+TR = pixar["tr"]
+schaefer, table = atlas.fetch_schaefer(N_ROIS, 7)
+colours = surface.network_colours(N_ROIS, 7)
+
+per_subject = []
+for bold, conf_path in zip(pixar["bold"], pixar["confounds"]):
+    vol = nifti.load(bold)
+    labels = atlas.to_data_grid(schaefer, vol)
+    conf = pd.read_csv(conf_path, sep="\\t").fillna(0)
+    C = pd.concat([clean.expand(conf[clean.MOTION]), conf[["white_matter", "csf"]],
+                   conf.filter(like="a_comp_cor")], axis=1)
+    M = roi.roi_means(vol.data, labels, N_ROIS)
+    B = clean.cosine_basis(M.shape[1], TR, CUTOFF_S)
+    per_subject.append(runs.zscore(clean.regress_out(M, np.column_stack([C, B]))))
+
+G = runs.zscore(np.nanmean(per_subject, axis=0))   # (400, T), the group average, z-scored
+T = G.shape[1]
+print("group average:", G.shape)
+'''),
+    md("""
+Each participant's region data are cleaned in one model with the confounds and a cosine high-pass, as in *Cleaning and quality checks*, z-scored, and averaged over participants.
+
+## Many surface maps, quickly
+
+`surface.plot_parcels` works out the colour of every pixel from the mesh each time it is called. `surface.parcel_painter` does the work that is the same for every map once, which pixel shows which parcel, and returns a function that only has to look up each parcel's colour. That makes it fast enough to draw every volume of a scan. Its colour scale is fixed when it is made, so that all the maps it draws can be compared.
+
+A grid of maps at regular intervals, as below, is the printed equivalent of a movie.
+"""),
+    code('''
+import time
+
+paint = surface.parcel_painter(N_ROIS, 7, cmap="RdBu_r", vmin=-2, vmax=2, height=150)
+start = time.time()
+image = paint(G[:, 0])
+print(f"one frame in {1000 * (time.time() - start):.0f} ms, image {image.shape}")
+
+moments = np.linspace(0, T - 1, 12).astype(int)
+fig, axes = plt.subplots(3, 4, figsize=(15, 7), layout="constrained")
+for ax, t in zip(axes.flat, moments):
+    ax.imshow(paint(G[:, t]))
+    ax.set_title(f"{t * TR:.0f} s", loc="left", fontsize=9)
+    ax.set_axis_off()
+fig.suptitle("The group response at twelve moments of the film (z)", x=0.01, ha="left")
+plt.show()
+'''),
+    md("""
+## A movie on the surface
+
+`animate.surface_movie` draws one frame per volume, with a trace below the brain and a cursor that marks the current moment. Here the trace is the mean of the visual network. `animate.to_html` shows the movie in the notebook, as an MP4 video when ffmpeg is installed (as it is in Colab). Making the frames takes about a quarter of a second each.
+"""),
+    code('''
+visual = (table["network"] == "Vis").to_numpy()
+anim = animate.surface_movie(G, tr=TR, trace=G[visual].mean(axis=0), trace_label="visual\\nnetwork",
+                             vmin=-2, vmax=2, height=160, fps=8, title="Partly Cloudy, group average")
+animate.to_html(anim)
+'''),
+    md("""
+`animate.save` writes the same movie to a file, as an MP4 for talks and the web or as a GIF, which is larger but plays anywhere, slides included. Here we save the first minute as a GIF.
+"""),
+    code('''
+results = datasets.data_dir() / "results"
+results.mkdir(parents=True, exist_ok=True)
+mp4 = animate.save(anim, results / "pixar_surface.mp4")
+first_minute = animate.surface_movie(G, tr=TR, trace=G[visual].mean(axis=0), vmin=-2, vmax=2,
+                                     height=120, fps=8, frames=range(30))
+gif = animate.save(first_minute, results / "pixar_surface_first_minute.gif", dpi=70)
+for path in (mp4, gif):
+    print(f"{path.name}: {path.stat().st_size / 1e6:.1f} MB")
+'''),
+    md("""
+## A movie of anything
+
+`animate.movie` turns any figure into a movie, given a function that updates the figure for frame `t`. As an example, we follow how strongly the networks correlate with one another in a window of 20 volumes (40 s) that slides through the film. A 'sliding-window' estimate like this is noisy, since 20 volumes give few independent samples (see *What filtering does to a result*), so the movie is a way of looking at the data rather than a result.
+"""),
+    code('''
+WINDOW = 20
+nets = table["network"].to_numpy()
+names = list(dict.fromkeys(nets))
+starts = np.arange(0, T - WINDOW + 1)
+blocks = np.array([plotting.block_means(np.corrcoef(G[:, s:s + WINDOW]), nets)[1] for s in starts])
+
+fig, (ax_m, ax_t) = plt.subplots(1, 2, figsize=(11, 4.2), layout="constrained",
+                                 gridspec_kw={"width_ratios": [1, 1.4]})
+im = ax_m.imshow(blocks[0], cmap="RdBu_r", vmin=-0.5, vmax=0.5)
+ax_m.set_xticks(range(len(names)), names, rotation=45, ha="right", fontsize=8)
+ax_m.set_yticks(range(len(names)), names, fontsize=8)
+fig.colorbar(im, ax=ax_m, fraction=0.046, label="mean r")
+centre = (starts + WINDOW / 2) * TR
+ax_t.plot(centre, blocks[:, names.index("Vis"), names.index("Default")], color="0.3")
+ax_t.set_xlabel("window centre (s)")
+ax_t.set_ylabel("visual with default, mean r")
+span = ax_t.axvspan(0, WINDOW * TR, color="tab:red", alpha=0.15)
+
+def draw(i):
+    im.set_data(blocks[i])
+    span.set_x(starts[i] * TR)
+    ax_m.set_title(f"window {starts[i] * TR:.0f} to {(starts[i] + WINDOW) * TR:.0f} s", loc="left", fontsize=10)
+
+animate.to_html(animate.movie(fig, draw, len(starts), fps=8))
+'''),
+    md("""
+## Sliders
+
+A movie runs at its own pace. `interactive.time_slider` shows the same surface maps with a slider and a play button, so that one can stop at a moment and step back and forth around it. Sliders need a running kernel, so they do not show in a notebook viewed on GitHub.
+"""),
+    code('''
+interactive.time_slider(G, tr=TR, trace=G[visual].mean(axis=0), trace_name="visual network",
+                        vmin=-2, vmax=2, height=180)
+'''),
+    md("""
+## Hover and zoom
+
+With 400 parcels, a matrix or a set of time series has more detail than a printed figure can label. The plotly figures from `interactive.matrix` and `interactive.lines` show the names under the cursor, zoom into a drawn rectangle (double-click to zoom out), and hide or show a line when its name in the legend is clicked.
+"""),
+    code('''
+fc = np.corrcoef(G)
+interactive.matrix(fc, table["name"], networks=table["network"],
+                   title="Correlations between regions, group average (hover for names)")
+'''),
+    code('''
+net_means = np.array([G[nets == n].mean(axis=0) for n in names])
+interactive.lines(net_means, names, tr=TR, title="Mean of every network over the film", ytitle="z")
+'''),
+    md("""
+## Figures of a state segmentation
+
+GSBS (greedy state boundary search; Geerligs et al., 2021) divides a series of brain patterns into 'neural states', periods in which the pattern stays relatively stable, separated by boundaries where it changes. The GSBS object in the `statesegmentation` package has two plotting methods, a time-by-time correlation matrix with the states drawn on it, and a summary of the whole fit. `plotting.time_by_time` and `plotting.segmentation` rewrite them for plain arrays, so that they work with any segmentation, whether it comes from GSBS, another method or an annotation of the film.
+
+Fitting GSBS and choosing its settings have a notebook of their own later in the series. Here we fit it once, on the parcels of the visual network, to have something to draw. GSBS expects time by features, so we pass the transpose.
+"""),
+    code('''
+try:
+    from statesegmentation import fast_GSBS
+except ImportError:
+    %pip install -q "statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git"
+    from statesegmentation import fast_GSBS
+
+gsbs = fast_GSBS(kmax=T // 2, x=G[visual].T)
+gsbs.fit(showProgressBar=False)
+print(f"{gsbs.nstates} states in {T} volumes")
+'''),
+    md("""
+The time-by-time matrix correlates the pattern at every volume with the pattern at every other. Volumes in the same state correlate more with one another than with their neighbours in other states, which shows as squares along the diagonal, and each box marks one state.
+"""),
+    code('''
+fig, ax = plt.subplots(figsize=(6.5, 5.5))
+plotting.time_by_time(G[visual], gsbs.bounds, ax=ax, tr=TR,
+                      title=f"visual network, {gsbs.nstates} states")
+plt.show()
+'''),
+    md("""
+The summary shows the fit for every number of states (the 't-distance', the difference between the correlations within and between states, which GSBS maximises), the time-by-time matrix, the data with each boundary's strength (1 minus the correlation between the mean patterns before and after it), and the data again with every volume replaced by its state's mean pattern. The last panel is what the segmentation keeps of the data, and comparing it with the panel above shows what it leaves out.
+"""),
+    code('''
+fig = plotting.segmentation(G[visual], gsbs.bounds, gsbs.strengths, gsbs.tdists, tr=TR,
+                            title="GSBS on the visual network")
+plt.show()
+'''),
+    md("""
+GSBS also keeps the boundaries for every number of states it tried, in `gsbs.all_bounds`. `interactive.segmentation_slider` steps through them, which shows how the states split as their number grows. With its default settings GSBS can add two boundaries in one step, so a solution may hold one state more than its number suggests, and the title gives the number actually found.
+"""),
+    code('''
+interactive.segmentation_slider(G[visual], gsbs.all_bounds, gsbs.tdists, tr=TR)
+'''),
+    md("""
+## Saving and sharing
+
+Movies saved by `animate.save` are ordinary files, and the static figures are matplotlib figures, saved with `savefig`. Plotly figures save as standalone HTML pages with `fig.write_html("name.html")`, which open in any browser without Python. Sliders live in the notebook only.
+"""),
 ]
 
 
@@ -1765,6 +1969,7 @@ NOTEBOOKS.update({
     "03_region_data": NB03,
     "04_cleaning_and_qc": NB04,
     "05_surface_maps": NB05,
+    "06b_animations_and_interactive": NB06B,
 })
 
 if __name__ == "__main__":

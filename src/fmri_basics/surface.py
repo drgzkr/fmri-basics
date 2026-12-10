@@ -243,16 +243,79 @@ def render(vertex_values: dict, cmap="RdBu_r", vmin=None, vmax=None, height: int
         tile[..., :3] = np.where(bg[..., None], 1.0, rgb)
         tile[..., 3] = np.where(bg, 0, 1)
         tiles.append(tile)
+    return _compose(tiles, height), (vmin, vmax)
+
+
+def _compose(tiles, height, fill=0.0):
+    """Arrange the four view tiles (in ``VIEWS`` order, each ``(height, w, ...)``) as lateral views
+    on top and medial below, left hemisphere on the left, padding with ``fill``."""
     ll, lm, rm, rl = tiles
-    gap = np.zeros((height, _GAP, 4))
+    extra = ll.shape[2:]
+    gap = np.full((height, _GAP) + extra, fill, dtype=ll.dtype)
     top = np.concatenate([ll, gap, rl], axis=1)
     bottom = np.concatenate([lm, gap, rm], axis=1)
     w = max(top.shape[1], bottom.shape[1])
 
     def pad(x):
-        return np.concatenate([x, np.zeros((height, w - x.shape[1], 4))], axis=1)
+        return np.concatenate([x, np.full((height, w - x.shape[1]) + extra, fill, dtype=x.dtype)], axis=1)
 
-    return np.concatenate([pad(top), np.zeros((_GAP, w, 4)), pad(bottom)], axis=0), (vmin, vmax)
+    return np.concatenate([pad(top), np.full((_GAP, w) + extra, fill, dtype=ll.dtype), pad(bottom)], axis=0)
+
+
+def parcel_pixels(n_rois: int = 400, networks: int = 7, height: int = 300, mesh: str = "fsaverage"):
+    """Which parcel every pixel of the four-view image shows, for drawing many parcel maps fast.
+
+    Returns ``(parcel, shade, anatomy)``, three ``(H, W)`` arrays laid out as ``render`` lays out
+    its image: the parcel id (1..n_rois, 0 on the medial wall, -1 off the brain), the lighting
+    (0..1) and the grey of the anatomy (lighter on gyri) to show where there is no value."""
+    lab = surface_labels(n_rois, networks, mesh)
+    parcel, shade, grey = [], [], []
+    for vimg, himg, simg, sulc in _views(height, mesh):
+        v = np.maximum(vimg, 0)
+        p = np.where(himg == 1, lab["right"][v], lab["left"][v])
+        parcel.append(np.where(vimg < 0, -1, p).astype(np.int32))
+        shade.append(simg.astype(np.float32))
+        grey.append(np.where(sulc < 0, 0.80, 0.64).astype(np.float32))
+    return _compose(parcel, height, fill=-1), _compose(shade, height), _compose(grey, height)
+
+
+def parcel_painter(n_rois: int = 400, networks: int = 7, cmap="RdBu_r", vmin: float = -2.5,
+                   vmax: float = 2.5, height: int = 200, borders: bool = True):
+    """A function that turns one value per parcel into an RGB image of the four views, about
+    100 times faster than ``plot_parcels`` when called again and again (as for the frames of a
+    movie). The colour scale is fixed, so that frames can be compared. NaN parcels and the medial
+    wall show the grey anatomy.
+
+    >>> paint = parcel_painter(vmin=-2, vmax=2)
+    >>> image = paint(values[:, t])        # (H, W, 3), floats in 0..1
+    """
+    import matplotlib as mpl
+    cmap = mpl.colormaps[cmap] if isinstance(cmap, str) else cmap
+    parcel, shade, grey = parcel_pixels(n_rois, networks, height)
+    off, wall = parcel < 0, parcel == 0
+    light = (0.5 + 0.5 * shade)[..., None]
+    edge = np.zeros(parcel.shape, bool)
+    if borders:
+        edge[:, 1:] |= parcel[:, 1:] != parcel[:, :-1]
+        edge[1:, :] |= parcel[1:, :] != parcel[:-1, :]
+        edge &= ~off
+    index = np.maximum(parcel, 1) - 1
+    lut = cmap(np.linspace(0, 1, 256))[:, :3]
+
+    def paint(values):
+        values = np.asarray(values, float)
+        if values.shape != (n_rois,):
+            raise ValueError(f"Expected {n_rois} parcel values, got shape {values.shape}; for a "
+                             "(n_rois, T) array pass one column, values[:, t].")
+        val = values[index]
+        missing = wall | np.isnan(val)
+        level = np.clip((np.nan_to_num(val) - vmin) / ((vmax - vmin) or 1), 0, 1)
+        rgb = lut[(level * 255).astype(int)]
+        rgb = np.where(missing[..., None], grey[..., None], rgb)
+        rgb = np.where(edge[..., None], rgb * 0.8, rgb) * light
+        return np.where(off[..., None], 1.0, rgb)
+
+    return paint
 
 
 def _draw(img, lo, hi, cmap, ax, title, colorbar, label):

@@ -18,8 +18,11 @@ A Python package (`src/fmri_basics/`) and a series of Colab tutorials (`notebook
 | `src/fmri_basics/roi.py` | one region's voxels, all region means in one pass, values back into volumes, searchlights |
 | `src/fmri_basics/clean.py` | detrending, cosine high-pass, confound regression, band-pass, the 24-parameter expansion, scrubbing masks |
 | `src/fmri_basics/qc.py` | framewise displacement, pattern change, DVARS, temporal SNR, power spectra |
-| `src/fmri_basics/surface.py` | maps on the inflated fsaverage surface (parcel maps through the Schaefer annotation files, voxel maps through `vol_to_surf`) |
-| `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars |
+| `src/fmri_basics/states.py` | neural states from boundary vectors (GSBS style): labels, edges, mean patterns, boundary strengths |
+| `src/fmri_basics/surface.py` | maps on the inflated fsaverage surface (parcel maps through the Schaefer annotation files, voxel maps through `vol_to_surf`), and `parcel_painter` for many maps fast |
+| `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars, time-by-time matrices with states, segmentation summaries |
+| `src/fmri_basics/animate.py` | movies (surface over time, any figure), shown in notebooks or saved as MP4 and GIF |
+| `src/fmri_basics/interactive.py` | ipywidgets sliders and plotly figures (optional extra `interactive`) |
 | `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP |
 | `src/fmri_basics/_show.py` | `show(fn)`, which prints a function's code in a notebook |
 | `src/fmri_basics/_check.py` | input checks whose errors say what to do |
@@ -62,7 +65,7 @@ Notebook text and the README are written in Dora's voice, in British English. "W
 
 ## Scope and direction
 
-- Port one method at a time from the audit of Dora's projects, each with a test and a tutorial.
+- Port one method at a time from the audit of Dora's projects, each with a test and a tutorial. Porting means writing new functions and pipelines here that follow this package's conventions, using the source as a reference: never import from his other repositories, and never copy their code in as it is. The one dependency is `statesegmentation` for fitting GSBS.
 - Only methods an actual project uses. No preprocessing from raw data, no GUIs.
 - HMM event segmentation and hyperalignment are not reimplemented; refer to BrainIAK and naturalistic-data.org. GSBS goes through `fast_GSBS` (the `drgzkr/statesegmentation` fork), and GSBS_GUI gets a mention.
 

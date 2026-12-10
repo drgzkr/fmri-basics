@@ -228,3 +228,35 @@ def test_clean_and_qc():
     assert clean.expand(pd.DataFrame(motion, columns=clean.MOTION)).shape == (T, 24)
     with pytest.raises(ValueError, match="fillna"):
         clean.regress_out(data, np.r_[np.nan, np.zeros(T - 1)], edges)
+
+
+def test_states_from_bounds():
+    from fmri_basics import states
+    T = 12
+    b = np.zeros(T, int); b[[4, 8]] = [2, 3]            # GSBS style: order of detection as values
+    assert states.as_vector(b).tolist() == states.as_vector([4, 8], T).tolist()
+    assert states.labels(b).tolist() == [1] * 4 + [2] * 4 + [3] * 4
+    assert states.edges(b).tolist() == [[0, 4], [4, 8], [8, 12]]
+    rng = np.random.default_rng(0)
+    p = rng.normal(size=(6, 3))
+    data = np.repeat(p, 4, axis=1) + 0.01 * rng.normal(size=(6, T))
+    data = np.vstack([data, np.full(T, np.nan)])          # a NaN row
+    assert np.allclose(states.patterns(data, b)[:6], p, atol=0.02)
+    s = states.strengths(data, b)
+    assert (s[[4, 8]] > 0).all() and (np.delete(s, [4, 8]) == 0).all()
+    assert np.isclose(s[4], 1 - np.corrcoef(p[:, 0], p[:, 1])[0, 1], atol=0.01)
+
+
+def test_segmentation_figures():
+    import matplotlib
+    matplotlib.use("Agg")
+    from fmri_basics import plotting
+    rng = np.random.default_rng(1)
+    data = np.repeat(rng.normal(size=(8, 4)), 10, axis=1) + 0.3 * rng.normal(size=(8, 40))
+    data[2] = np.nan
+    b = np.zeros(40, int); b[[10, 20, 30]] = 1
+    _, m = plotting.time_by_time(data, b)
+    assert m.shape == (40, 40)
+    tdists = np.r_[0, 0, np.linspace(1, 3, 5), np.linspace(3, 1, 5)]
+    fig = plotting.segmentation(data, b, tdists=tdists, tr=2.0)
+    assert len(fig.axes) >= 4

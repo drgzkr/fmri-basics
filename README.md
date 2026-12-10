@@ -21,6 +21,7 @@ This is work in progress. I am building the package up one theme at a time, from
 | Region data | one region's voxels, all region means in one pass, regions without data, runs, back to volumes, searchlights | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/drgzkr/fmri-basics/blob/toolkit-basics/notebooks/03_region_data.ipynb) |
 | Cleaning and quality checks | head motion and framewise displacement, pattern change, DVARS and carpet plots, temporal SNR, slow drifts, confound regression (and what noise regressors explain), one model instead of a sequence of steps, band-pass filtering, scrubbing, runs, when to z-score | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/drgzkr/fmri-basics/blob/toolkit-basics/notebooks/04_cleaning_and_qc.ipynb) |
 | Maps on the cortical surface | why parcel maps go through the atlas's surface files, parcel and voxel maps on the inflated surface, many brains per figure | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/drgzkr/fmri-basics/blob/toolkit-basics/notebooks/05_surface_maps.ipynb) |
+| Animations and interactive figures | fast surface frames, movies on the surface (in the notebook, MP4, GIF), movies of any figure, sliders, hover and zoom with plotly, figures of a state segmentation (time by time with states, GSBS summary, a slider over the number of states) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/drgzkr/fmri-basics/blob/toolkit-basics/notebooks/06b_animations_and_interactive.ipynb) |
 
 Still to come are cleaning and quality control, events, the HRF and GLMs, similarity and synchrony, nulls and inference, and state segmentation with GSBS. The earlier notebooks are kept in `notebooks/archive/`.
 
@@ -32,7 +33,7 @@ For hidden Markov model event segmentation and hyperalignment, see the [BrainIAK
 pip install "fmri-basics @ git+https://github.com/drgzkr/fmri-basics@toolkit-basics"
 ```
 
-The notebooks do this themselves in Colab. For GSBS (later notebooks), add the `gsbs` extra.
+The notebooks do this themselves in Colab. For GSBS, add the `gsbs` extra, and for the sliders and plotly figures outside Colab, the `interactive` extra.
 
 ## Development
 

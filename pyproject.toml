@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gsbs = ["statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git", "tqdm"]
+interactive = ["plotly", "ipywidgets"]
 dev = ["pytest", "nbformat", "nbclient", "ipykernel"]
 
 [tool.setuptools.packages.find]

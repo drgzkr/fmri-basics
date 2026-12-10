@@ -63,7 +63,7 @@ Used in: none yet
 
 `ddof=0` divides by the population SD, as `scipy.stats.zscore` does. Rows that are NaN anywhere, or constant within a run, come back NaN for that run: there is nothing to scale. How and when to z-score is a choice with consequences of its own (per run or across runs, before or after averaging voxels); the timeseries notebook sets the options side by side.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `runs.valid_rows(data) -> np.ndarray`
 
@@ -91,7 +91,7 @@ Used in: none yet
 
 Load a NIfTI file (or nibabel image) fully into memory as `dtype`: a `Volume` with `(x, y, z[, T])` data, the affine and the TR from the header (check it, see `header_summary`).
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `nifti.repetition_time(img) -> float | None`
 
@@ -143,7 +143,7 @@ Atlases as integer label volumes plus a table of parcels.
 
 Schaefer 2018 atlas in MNI152 space: `(Volume of int labels, parcel table)`. Labels are 0 outside the cortex and 1..n_rois inside; row `k - 1` of the table is parcel `k`.
 
-Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `atlas.schaefer_table(names) -> pd.DataFrame`
 
@@ -163,7 +163,7 @@ Used in: none yet
 
 The atlas's labels on the grid of `data` (a loaded 3-D or 4-D `Volume`): `(x, y, z)` ints, by nearest neighbour.
 
-Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `atlas.network_masks(table: pd.DataFrame, column: str = network) -> dict[str, np.ndarray]`
 
@@ -205,7 +205,7 @@ Used in: none yet
 
 Voxels without signal are left out. Regions with no voxels left are NaN rows; nothing is filled in, so downstream code sees the gap. `n_rois` defaults to the largest label.
 
-Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `roi.roi_voxel_counts(data, labels, n_rois: int | None = None) -> np.ndarray`
 
@@ -233,7 +233,7 @@ Cleaning region or voxel time series: trends, slow drifts, confounds, filters an
 
 `(n_features, T)` data minus what ordinary least squares fits from `(T, k)` confounds, within each run. `intercept` adds a constant per run; `keep_mean` adds each row's run mean back afterwards (useful for raw BOLD). NaN rows stay NaN.
 
-Used in: *Cleaning and quality checks*
+Used in: *Cleaning and quality checks*, *Animations and interactive figures*
 
 ### `clean.variance_explained(data, confounds, edges=None) -> np.ndarray`
 
@@ -245,7 +245,7 @@ Used in: *Cleaning and quality checks*
 
 `(T, k)` discrete cosine regressors for every drift slower than `cutoff_s` seconds (SPM's high-pass), without the constant. With `edges` each run gets its own columns, zero outside the run.
 
-Used in: *Cleaning and quality checks*
+Used in: *Cleaning and quality checks*, *Animations and interactive figures*
 
 ### `clean.polynomial_basis(T: int, order: int = 1, edges=None) -> np.ndarray`
 
@@ -275,7 +275,7 @@ Used in: *Cleaning and quality checks*
 
 Add backward differences (`_derivative1`, first row 0) and squares (`_power2`) of every column, as in the 24-parameter motion model when given the six motion columns.
 
-Used in: *Cleaning and quality checks*
+Used in: *Cleaning and quality checks*, *Animations and interactive figures*
 
 ### `clean.scrub_mask(fd, threshold: float = 0.5, before: int = 1, after: int = 2) -> np.ndarray`
 
@@ -317,6 +317,40 @@ Welch power spectrum of every row, averaged over runs: `(freqs (n_freqs,), power
 
 Used in: *Cleaning and quality checks*
 
+## `states`
+
+Neural states from boundaries: labels per timepoint, state edges and mean state patterns.
+
+### `states.as_vector(bounds, T: int | None = None) -> np.ndarray`
+
+Boundaries as a boolean `(T,)` vector. `bounds` is either a `(T,)` vector, non-zero at a boundary (when `T` is not given, or matches its length), or a list of boundary timepoints (then `T` is needed). A boundary at timepoint 0 is ignored.
+
+Used in: none yet
+
+### `states.labels(bounds, T: int | None = None) -> np.ndarray`
+
+State number of every timepoint, `(T,)`, counting from 1.
+
+Used in: none yet
+
+### `states.edges(bounds, T: int | None = None) -> np.ndarray`
+
+`(n_states, 2)` array of `[start, stop)` per state, like run edges.
+
+Used in: none yet
+
+### `states.patterns(data, bounds) -> np.ndarray`
+
+Mean pattern of every state, `(n_features, n_states)`. NaN rows stay NaN.
+
+Used in: none yet
+
+### `states.strengths(data, bounds) -> np.ndarray`
+
+Boundary strength, `(T,)`: 1 minus the correlation between the mean patterns of the states before and after each boundary (0 where there is none), as GSBS defines it. NaN rows are left out of the correlation.
+
+Used in: none yet
+
 ## `surface`
 
 Brain maps on the inflated fsaverage surface.
@@ -350,6 +384,22 @@ Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical sur
 RGBA image of a per-vertex map: lateral views on top, medial below, left hemisphere on the left. NaN vertices show the grey anatomy. `outlines` (per-vertex integer labels, e.g. from `surface_labels`) darkens the borders between labels. Returns `(image, (vmin, vmax))`.
 
 Used in: none yet
+
+### `surface.parcel_pixels(n_rois: int = 400, networks: int = 7, height: int = 300, mesh: str = fsaverage)`
+
+Which parcel every pixel of the four-view image shows, for drawing many parcel maps fast.
+
+Returns `(parcel, shade, anatomy)`, three `(H, W)` arrays laid out as `render` lays out its image: the parcel id (1..n_rois, 0 on the medial wall, -1 off the brain), the lighting (0..1) and the grey of the anatomy (lighter on gyri) to show where there is no value.
+
+Used in: none yet
+
+### `surface.parcel_painter(n_rois: int = 400, networks: int = 7, cmap=RdBu_r, vmin: float = -2.5, vmax: float = 2.5, height: int = 200, borders: bool = True)`
+
+A function that turns one value per parcel into an RGB image of the four views, about 100 times faster than `plot_parcels` when called again and again (as for the frames of a movie). The colour scale is fixed, so that frames can be compared. NaN parcels and the medial wall show the grey anatomy.
+
+>>> paint = parcel_painter(vmin=-2, vmax=2) >>> image = paint(values[:, t]) # (H, W, 3), floats in 0..1
+
+Used in: *Animations and interactive figures*
 
 ### `surface.plot_parcels(values, ax=None, cmap=RdBu_r, vmin=None, vmax=None, title=None, colorbar=True, label=None, n_rois: int = 400, networks: int = 7, borders: bool = True, height: int = 300)`
 
@@ -425,13 +475,85 @@ Used in: none yet
 
 Network by network mean of a parcel by parcel matrix (diagonal and NaN left out).
 
-Used in: *Region data*
+Used in: *Region data*, *Animations and interactive figures*
 
 ### `plotting.network_bars(values, networks, ax=None, colours=None, title=None, xlabel=None)`
 
 Horizontal bars of the per-network mean of a per-parcel value, with each parcel as a dot.
 
 Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+
+### `plotting.time_by_time(data, bounds=None, ax=None, tr: float | None = None, cmap=RdBu_r, box_colour=k, lw: float = 1.0, title=None, colorbar: bool = True)`
+
+Correlation between the patterns at every pair of timepoints, `(T, T)`, drawn from `(n_features, T)` data, with a box along the diagonal for every state when `bounds` is given (a `(T,)` vector as GSBS returns it, or a list of boundary timepoints). Rows are z-scored first, so that the mean differences between features do not dominate; NaN rows are left out. Rewritten from `GSBS.plot_time_by_time_corr_mtx` in the statesegmentation fork. Returns `(ax, matrix)`.
+
+Used in: *Animations and interactive figures*
+
+### `plotting.segmentation(data, bounds, strengths=None, tdists=None, tr: float | None = None, groups=None, group_colours=None, title=None)`
+
+A summary figure of one segmentation of `(n_features, T)` data, after `GSBS.plot_summary` in the statesegmentation fork, from plain arrays.
+
+Top left, the fit for every number of states (`tdists`, as `GSBS.tdists`, where index k holds the fit for k states), when given; top right, the time-by-time correlations with a box per state; then the data with the boundaries and their strengths; then every timepoint replaced by the mean pattern of its state, which is what the segmentation keeps of the data. `strengths` defaults to `states.strengths`. Rows are z-scored for display; NaN rows are left out. Returns the figure.
+
+Used in: *Animations and interactive figures*
+
+## `animate`
+
+Movies of brain data over time, with matplotlib only.
+
+### `animate.movie(fig, draw, n_frames: int, fps: float = 8)`
+
+Wrap `draw(t)`, which updates `fig` for frame `t`, as an animation of `n_frames`. Closes the figure so that a notebook does not also show it as a still.
+
+Used in: *Animations and interactive figures*
+
+### `animate.surface_movie(values, tr: float | None = None, trace=None, trace_label: str = , cmap=RdBu_r, vmin: float = -2.5, vmax: float = 2.5, height: int = 200, fps: float = 8, title: str = , n_rois: int = 400, networks: int = 7, frames=None, label: str = z)`
+
+A movie of one value per parcel per timepoint, `(n_rois, T)`, on the four surface views.
+
+Below the brain runs `trace` (a `(T,)` series such as head motion or a network's mean; by default the mean over parcels) with a cursor at the current frame. `frames` picks which timepoints to show (default all). NaN parcels show the grey anatomy.
+
+Used in: *Animations and interactive figures*
+
+### `animate.to_html(anim)`
+
+Show an animation in a notebook: an MP4 video when ffmpeg is available, otherwise a player over the frames (larger, and limited by `matplotlib.rcParams['animation.embed_limit']`).
+
+Used in: *Animations and interactive figures*
+
+### `animate.save(anim, path, fps: float | None = None, dpi: int = 100)`
+
+Write an animation to `path`: `.mp4` with ffmpeg, `.gif` with Pillow (larger files, but they play anywhere, slides included). Returns the path.
+
+Used in: *Animations and interactive figures*
+
+## `interactive`
+
+Figures to explore by hand in a notebook: sliders with ipywidgets, hover and zoom with plotly.
+
+### `interactive.time_slider(values, tr: float | None = None, trace=None, trace_name: str = mean, cmap=RdBu_r, vmin: float = -2.5, vmax: float = 2.5, height: int = 200, n_rois: int = 400, networks: int = 7, fps: float = 6)`
+
+A surface map of `(n_rois, T)` values with a slider and a play button over time. Frames are drawn on demand with `surface.parcel_painter`. Returns the widget.
+
+Used in: *Animations and interactive figures*
+
+### `interactive.matrix(m, labels, networks=None, title: str = , zmin: float = -1, zmax: float = 1, colorscale: str = RdBu_r)`
+
+A square matrix (parcel by parcel) as a plotly heatmap, sorted by network when `networks` is given, with the two parcels' names on hover. Returns the plotly figure.
+
+Used in: *Animations and interactive figures*
+
+### `interactive.lines(data, names, tr: float | None = None, title: str = , ytitle: str = )`
+
+Every row of `(n_series, T)` data as a line, with hover, zoom, and a legend that hides or shows a line when clicked. Returns the plotly figure.
+
+Used in: *Animations and interactive figures*
+
+### `interactive.segmentation_slider(data, all_bounds, tdists=None, tr: float | None = None)`
+
+The time-by-time correlations of `(n_features, T)` data with the states of every segmentation in `all_bounds` (a `(k_max + 1, T)` array whose row k holds the boundaries for k states, as `GSBS.all_bounds`), and a slider over the number of states. Next to it, the fit for every number of states (`tdists`) when given. Returns the widget.
+
+Used in: *Animations and interactive figures*
 
 ## `datasets`
 
@@ -441,7 +563,7 @@ Getting open naturalistic fMRI data onto disk, with nothing but HTTP.
 
 Download folder: `$FMRI_BASICS_DATA` if set, else `~/fmri_basics_data`. In Colab, point it at a Drive folder to keep downloads between sessions.
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `datasets.download(url: str, dest, quiet: bool = False) -> Path`
 
@@ -453,7 +575,7 @@ Used in: none yet
 
 nilearn's Pixar movie data: `{'bold': [paths], 'confounds': [paths], 'tr': 2.0}`. `age_group` is `'adult'` or `'child'`; children move more, which suits examples of motion and scrubbing. Each scan is about 5 MB (4 mm, 168 volumes).
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
 
 ### `datasets.narratives(sub: str = sub-151, task: str = sherlock, events: bool = True) -> dict`
 
