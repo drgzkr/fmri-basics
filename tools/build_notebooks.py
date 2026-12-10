@@ -165,6 +165,8 @@ def edited_since_build(nb) -> bool:
 
 def write(name, cells, force=False):
     nb = build(name, cells)
+    for i, cell in enumerate(nb.cells):      # stable ids, so a rebuild changes only what changed
+        cell.id = hashlib.sha1(f"{name}:{i}:{cell.source}".encode()).hexdigest()[:8]
     path = ROOT / "notebooks" / f"{name}.ipynb"
     if path.exists() and not force:
         old = nbf.read(path, as_version=4)
@@ -1070,6 +1072,7 @@ Preprocessing with fMRIPrep aligns every volume, moves the data into a standard 
 - confound regression, and how much variance regressors explain by chance
 - why filtering and confound regression belong in one model
 - band-pass filtering, and what it costs
+- what filtering does to a result, and how to choose a filter or depart from the conventions
 - scrubbing frames with too much motion
 - doing all of this within runs
 - when to z-score
@@ -1367,6 +1370,88 @@ plt.tight_layout()
 plt.show()
 print(f"median over regions: {np.nanmedian(above):.0%} of the power lies above 0.1 Hz")
 '''),
+    md("""
+## What filtering does to a result
+
+A filter decides which part of the signal counts as data, and that decision carries into everything we compute afterwards. The common conventions each come from a particular kind of study. The 0.01 to 0.1 Hz band comes from resting-state connectivity, where correlated slow fluctuations between regions were first described (Biswal et al., 1995) and found to sit mostly below 0.1 Hz (Cordes et al., 2001). The 128 s high-pass is SPM's default for task designs, and suits designs whose conditions alternate faster than that. Neither was chosen with a film in mind. Below we look at three consequences of filtering, for the size of chance correlations, for how alike neighbouring moments are, and for the connections we find between regions.
+
+A filter removes variance, and with it some of the independent information in a series. Two unrelated series of noise still correlate by chance, and how far those chance correlations spread depends on how many independent samples the series hold. After a band-pass, the 168 volumes of this film behave like far fewer, so chance correlations grow, and a test that treats every volume as independent finds too many significant correlations. A null built from the data keeps whatever the filter did, as long as we build it from the filtered data. The 'phase-randomised nulls' later in this series do this, since they are series with the same power spectrum as the data and random phases.
+"""),
+    code('''
+rng = np.random.default_rng(1)
+noise = rng.normal(size=(2000, vol.n_timepoints))      # 1000 pairs of unrelated series
+filters = {
+    "unfiltered": noise,
+    f"high-pass, {CUTOFF_S} s": clean.highpass(noise, TR, CUTOFF_S),
+    "low-pass, 0.1 Hz": clean.bandpass(noise, TR, low=None, high=0.1),
+    "band-pass, 0.01 to 0.1 Hz": clean.bandpass(noise, TR),
+}
+fig, ax = plt.subplots(figsize=(9, 4))
+for (name, x), c in zip(filters.items(), ["0.3", "tab:red", "tab:orange", "tab:green"]):
+    r = np.array([np.corrcoef(x[i], x[i + 1000])[0, 1] for i in range(1000)])
+    bound = np.percentile(np.abs(r), 95)
+    ax.hist(r, bins=50, histtype="step", lw=1.5, color=c, label=f"{name}, 95% within ±{bound:.2f}")
+ax.set_xlabel("r between two unrelated noise series")
+ax.set_ylabel("pairs")
+ax.set_title("A low-pass widens the range of chance correlations", loc="left")
+ax.legend(fontsize=8)
+plt.show()
+'''),
+    md("""
+A low-pass also smooths each series in time, so neighbouring moments become more alike. In the time-by-time correlation matrices below, the band along the diagonal widens after the band-pass. Methods that look for the moments when the brain-wide pattern changes, such as GSBS, then see each change spread over more volumes, so the filter can change how many boundaries they find and where. The red squares in the corners of the band-passed matrix most likely come from the edges of the run, where the filter has data on one side only.
+"""),
+    code('''
+banded = clean.bandpass(one_model, TR)                       # 0.01 to 0.1 Hz
+ok = ~np.isnan(one_model).any(axis=1)
+
+def next_volume_r(x):
+    """Correlation of every region's series with itself one volume later, averaged over regions."""
+    return np.mean([np.corrcoef(row[:-1], row[1:])[0, 1] for row in x[ok]])
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+for ax, x, name in ((axes[0], one_model, "cleaned"), (axes[1], banded, "cleaned and band-passed")):
+    im = ax.imshow(np.corrcoef(runs.zscore(x[ok]).T), cmap="RdBu_r", vmin=-1, vmax=1)
+    ax.set_title(f"time by time, {name}\\nr with the next volume {next_volume_r(x):.2f}", loc="left", fontsize=10)
+    ax.set_xlabel("time (TR)")
+plt.colorbar(im, ax=axes, fraction=0.03)
+plt.show()
+'''),
+    md("""
+Each frequency band also carries its own pattern of connections. Below we compute the correlations between regions within 0.01 to 0.04 Hz, within 0.04 to 0.1 Hz and above 0.1 Hz, after the same cleaning. In every band, the fastest included, regions in the same network correlate more than regions in different networks, but the three matrices agree with one another only in part. A connection found in one band need not hold in another, and a study that keeps only one band answers a question about that band. The slowest band holds only a few cycles in a 336 s run, so its matrix is also the noisiest, for the reason the first figure showed.
+"""),
+    code('''
+bands = {"0.01 to 0.04 Hz": (0.01, 0.04), "0.04 to 0.1 Hz": (0.04, 0.1), "above 0.1 Hz": (0.1, None)}
+fc_band = {name: np.corrcoef(runs.zscore(clean.bandpass(one_model, TR, low=lo, high=hi)))
+           for name, (lo, hi) in bands.items()}
+nets = table["network"].to_numpy()
+same_net = (nets[:, None] == nets[None, :])[iu]
+
+fig, axes = plt.subplots(1, 4, figsize=(16, 4.4), layout="constrained")
+for i, (name, fc) in enumerate(fc_band.items()):
+    within, between = np.nanmean(fc[iu][same_net]), np.nanmean(fc[iu][~same_net])
+    plotting.matrix_by_network(fc, table["network"], ax=axes[i], colours=colours, vmin=-0.6, vmax=0.6,
+                               colorbar=(i == 2), title=f"{name}\\nwithin networks {within:.2f}, between {between:.2f}")
+names = list(fc_band)
+agree = np.array([[np.corrcoef(fc_band[a][iu], fc_band[b][iu])[0, 1] for b in names] for a in names])
+axes[3].imshow(agree, cmap="viridis", vmin=0, vmax=1)
+for a in range(3):
+    for b in range(3):
+        axes[3].text(b, a, f"{agree[a, b]:.2f}", ha="center", va="center", color="w" if agree[a, b] < 0.7 else "k")
+axes[3].set_xticks(range(3), names, rotation=30, ha="right", fontsize=8)
+axes[3].set_yticks(range(3), names, fontsize=8)
+axes[3].set_title("agreement between the bands (r)", loc="left", fontsize=10)
+plt.show()
+'''),
+    md("""
+Some high-pass is almost always needed, since scanner drift would otherwise dominate every correlation, and the 0.01 to 0.1 Hz band is a sensible default for a study that compares its connectivity with resting-state work. A filter is part of the analysis in the same way the choice of confounds is, and a few habits help when choosing one, and when departing from the conventions on purpose.
+
+- Decide on the filter before looking at the results, and give the reason in terms of the question. A study of fast responses to cuts in the film, for instance, has a reason to keep everything above 0.1 Hz.
+- Report the filter in full (its type, order and cutoffs) and whether it was fitted in one model with the confounds.
+- Apply the same filter to everything that is compared, the confounds (see *One model, not a sequence*) and the nulls included.
+- Keep a copy cleaned only of drift and confounds, so that any result can be checked without the filter.
+- When the question is about frequency itself, show the result in each band or across a range of cutoffs, so that the reader sees how it depends on the choice.
+- Filter each run on its own, before scrubbing, since a filter needs evenly spaced volumes and behaves worst at the edges of a run, where it has data on one side only.
+"""),
     md("""
 ## Scrubbing
 

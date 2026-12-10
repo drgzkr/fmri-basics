@@ -269,7 +269,7 @@ Used in: *Cleaning and quality checks*
 
 Zero-phase Butterworth filter of every row within each run, keeping `low`..`high` Hz. `low=None` gives a low-pass, `high=None` a high-pass. NaN rows stay NaN.
 
-Used in: none yet
+Used in: *Cleaning and quality checks*
 
 ### `clean.expand(confounds: pd.DataFrame, derivatives: bool = True, squares: bool = True) -> pd.DataFrame`
 
