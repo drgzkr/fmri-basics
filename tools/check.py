@@ -73,7 +73,7 @@ def check_notebooks():
         nb = nbf.read(path, as_version=4)
         if bn.source_hash(nb) == bn.source_hash(built):
             if any(c.get("outputs") for c in nb.cells if c.cell_type == "code"):
-                out.append(f"{name}: has outputs; rebuild with --force to strip them")
+                out.append(f"{name}: has outputs (saved from a run); python tools/build_notebooks.py strips them")
         elif bn.edited_since_build(nb):
             out.append(f"{name}: edited by hand since it was built (python tools/notebook_edits.py "
                        f"{name}, carry the edits into the builder, then build with --force)")
