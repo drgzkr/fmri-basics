@@ -294,3 +294,28 @@ def test_nulls_keep_what_they_say():
     assert nulls.shift_bounds([10, 25, 33, 60, 80, 95, 110], edges=edges, rng=rng).sum() == 7
     d = nulls.distribution(lambda v: v.sum(), lambda g: nulls.random_bounds(b, edges=edges, rng=g), n=5)
     assert d.shape == (5,) and (d == 7).all()
+
+
+def test_gsbs_helpers_without_fitting():
+    import matplotlib
+    matplotlib.use("Agg")
+    from fmri_basics import plotting, states
+
+    class Fitted:                       # stands in for a fitted GSBS: patterns are states by features
+        kmax, nstates = 20, 3
+        rows = np.array([True, False, True, True])
+
+        def get_state_patterns(self, k=None):
+            return np.arange(9, dtype=float).reshape(3, 3)
+
+    p = states.gsbs_patterns(Fitted())
+    assert p.shape == (4, 3) and np.isnan(p[1]).all() and p[0, 1] == 3
+    assert not states.at_limit(Fitted())
+    b = np.zeros(12, bool)
+    b[[4, 8]] = True
+    s = states.expand(p, b)
+    assert s.shape == (4, 12) and (s[0, :4] == 0).all() and (s[0, 8:] == 6).all()
+    with pytest.raises(ValueError):
+        states.expand(p[:, :2], b)
+    fig = plotting.state_patterns(p, b, networks=["A", "A", "B", "B"], tr=2.0)
+    assert len(fig.axes) == 3

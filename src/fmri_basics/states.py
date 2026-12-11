@@ -5,8 +5,9 @@ of every new state, as GSBS returns it (``GSBS.bounds`` or ``GSBS.get_bounds(k)`
 record the order in which the boundaries were found, which these functions ignore). A list of
 boundary timepoints works too. Data are features by time, ``(n_features, T)``.
 
-GSBS itself, and the nulls for boundaries, come later in the series; these helpers are what the
-segmentation figures in ``plotting`` need.
+``fit_gsbs`` fits GSBS (``fast_GSBS`` from the ``statesegmentation`` package) within every run,
+with the checks that a fit needs; ``gsbs_patterns`` and ``expand`` turn a fitted object's state
+patterns into this package's features-by-time arrays.
 """
 from __future__ import annotations
 
@@ -61,4 +62,66 @@ def strengths(data, bounds) -> np.ndarray:
     starts = edges(bounds, x.shape[1])[1:, 0]
     for i, t in enumerate(starts):
         out[t] = 1 - np.corrcoef(p[:, i], p[:, i + 1])[0, 1]
+    return out
+
+
+def expand(patterns, bounds) -> np.ndarray:
+    """Every timepoint replaced by its state's pattern: ``(n_features, n_states)`` patterns and a
+    ``(T,)`` boundary vector -> ``(n_features, T)``. This is what a segmentation keeps of the data."""
+    p = np.asarray(patterns, float)
+    lab = labels(bounds)
+    if lab.max() != p.shape[1]:
+        raise ValueError(f"{p.shape[1]} state patterns for {lab.max()} states; patterns are "
+                         "(n_features, n_states), as gsbs_patterns returns them.")
+    return p[:, lab - 1]
+
+
+def at_limit(gsbs, margin: float = 0.9) -> bool:
+    """True when a fitted GSBS chose a number of states close to ``kmax`` (at least ``margin``
+    times it). The search never tries more than ``kmax`` states (``kmax + 1`` with statewise
+    detection), so a best fit at the limit may only be the best of those tried; fit again with a
+    larger ``kmax``."""
+    return gsbs.nstates >= margin * gsbs.kmax
+
+
+def fit_gsbs(data, kmax=None, edges=None, warn: bool = True, **kwargs) -> list:
+    """GSBS within every run of ``(n_features, T)`` data: a list of fitted ``fast_GSBS`` objects,
+    one per run (one item for a single run).
+
+    Rows with NaN anywhere are left out, since GSBS cannot use them, and every object gets
+    ``rows``, the boolean index of the rows it was fitted on, which ``gsbs_patterns`` uses to put
+    the patterns back in place. ``kmax`` is an int or a function of the run length (default half
+    the run, as the authors of GSBS suggest). Other keyword arguments go to ``fast_GSBS``
+    (``statewise_detection``, ``finetune``, ``dmin``, ``y``, ...). With ``warn``, a fit that is at
+    its limit (``at_limit``) raises a warning."""
+    import warnings
+    from statesegmentation import fast_GSBS
+    from .runs import check_edges, single_run
+    x = features_by_time(np.asarray(data, float))
+    rows = np.isfinite(x).all(axis=1)
+    edges = check_edges(single_run(x.shape[1]) if edges is None else edges, x.shape[1], x.shape)
+    fits = []
+    for i, (a, b) in enumerate(edges):
+        n = b - a
+        k = n // 2 if kmax is None else (kmax(n) if callable(kmax) else int(kmax))
+        g = fast_GSBS(kmax=k, x=x[rows, a:b].T, **kwargs)
+        g.fit(showProgressBar=False)
+        g.rows = rows
+        if warn and at_limit(g):
+            warnings.warn(f"run {i}: GSBS chose {g.nstates} states with kmax = {k}; "
+                          "fit again with a larger kmax.", stacklevel=2)
+        fits.append(g)
+    return fits
+
+
+def gsbs_patterns(gsbs, k: int | None = None, n_features: int | None = None) -> np.ndarray:
+    """State patterns of a fitted GSBS as ``(n_features, n_states)``, the transpose of
+    ``gsbs.get_state_patterns(k)``, with the rows left out of the fit (``gsbs.rows``, set by
+    ``fit_gsbs``) put back as NaN. ``k`` picks another number of states than the best."""
+    p = np.asarray(gsbs.get_state_patterns(k), float).T
+    rows = getattr(gsbs, "rows", None)
+    if rows is None:
+        return p
+    out = np.full((len(rows) if n_features is None else n_features, p.shape[1]), np.nan)
+    out[np.asarray(rows)] = p
     return out

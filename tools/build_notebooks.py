@@ -2400,6 +2400,252 @@ How to turn a null distribution into a p-value, with the +1 that keeps it from b
 ]
 
 
+NB16 = [
+    md(f"""
+# Neural states with GSBS
+
+{badge("16_gsbs")}
+
+Brain activity during a film does not drift smoothly. Patterns across a region tend to stay similar for a while and then change, and GSBS (greedy state boundary search; Geerligs et al., 2021, 2022) finds where those changes happen. It divides a series of patterns into 'neural states', periods in which the pattern is relatively stable, and gives back the boundaries between them, how strong each boundary is, and the mean pattern of every state. In this notebook we fit GSBS and then look at what it found, with most of the attention on the state patterns. We cover:
+
+- fitting GSBS with `fast_GSBS` from the `statesegmentation` package, and what its settings do
+- choosing the number of states, and checking that the choice is not at the limit of the search
+- what the fitted object holds, and how to bring it into features-by-time arrays
+- state patterns as static figures, along the film, on the cortical surface, compared with one another, and at their boundaries
+- state patterns as movies, with the data beside the state it is in, one frame per state, and a slider
+- fitting many regions at once
+
+We use the StudyForrest group average introduced in *Nulls* (15 people watching Forrest Gump, hyperaligned and averaged), and the first run of the film, 451 volumes of two seconds, across the whole cortex.
+"""),
+    code(SETUP),
+    md("## Configuration"),
+    code('''
+import time
+import pandas as pd
+from fmri_basics import animate, datasets, interactive, plotting, runs, states, surface
+
+sf = datasets.studyforrest_group(n_rois=400, networks=7)
+TR, edges, table = sf["tr"], sf["edges"], sf["table"]
+X = runs.zscore(sf["data"], edges)
+nets = table["network"].to_numpy()
+colours = surface.network_colours(400, 7)
+
+run1 = runs.split(X, edges)[0]          # (400, 451), the first run
+T1 = run1.shape[1]
+print(run1.shape)
+'''),
+    md("""
+The first time, `studyforrest_group` streams the data from their public folder into parcels (ten minutes or so); after that it reads them from disk.
+
+## Fitting GSBS
+
+GSBS works greedily. It starts with the whole run as one state and adds boundaries one at a time, each where it best separates the patterns before it from those after it, and it keeps every solution on the way, from one state up to `kmax`. For each number of states it computes the t-distance, a t statistic that compares the correlations between volumes in the same state with the correlations between volumes in neighbouring states, and the number of states with the highest t-distance is the one it chooses. With `statewise_detection=True` (the default) it can also place two boundaries in one step, around a new state inside an old one, and `finetune` lets every boundary move by a volume after each step.
+
+GSBS takes time by features, the transpose of the arrays in this package, and cannot use parcels without data, so we leave those out. `kmax` should be comfortably above the number of states we expect; the authors suggest half the run, and a quarter is faster and, as we check below, enough here.
+"""),
+    code('''
+try:
+    from statesegmentation import fast_GSBS
+except ImportError:
+    %pip install -q "statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git"
+    from statesegmentation import fast_GSBS
+
+ok = runs.valid_rows(run1)                 # the two parcels without data are left out
+start = time.time()
+gsbs = fast_GSBS(kmax=T1 // 4, x=run1[ok].T)
+gsbs.fit(showProgressBar=False)
+print(f"{gsbs.nstates} states in {T1} volumes ({time.time() - start:.0f} s)")
+'''),
+    md("""
+## How many states
+
+`gsbs.tdists` holds the t-distance for every number of states tried, with index `k` for `k` states. The best is the highest point of the curve. If it lies at or near `kmax`, the true best might lie beyond what was tried, and the fit has to be run again with a larger `kmax`. `states.at_limit` makes that check.
+"""),
+    code('''
+k = np.arange(len(gsbs.tdists))
+fig, ax = plt.subplots(figsize=(7, 3))
+ax.plot(k, gsbs.tdists, color="0.3")
+ax.axvline(gsbs.nstates, color="tab:red", lw=1)
+ax.axvline(gsbs.kmax, color="0.6", ls="--", lw=1)
+ax.text(gsbs.kmax, ax.get_ylim()[1], " kmax", va="top", color="0.4", fontsize=8)
+ax.set(xlabel="number of states", ylabel="t-distance", title=f"best: {gsbs.nstates} states")
+plt.show()
+print("at the limit:", states.at_limit(gsbs))
+'''),
+    md("""
+The curve rises quickly, peaks, and falls slowly, and the peak is far from `kmax`. To see what being at the limit looks like, we fit again with `kmax = 30`. `states.fit_gsbs` does the fitting the way we did above (leaving out parcels without data, within every run, with any settings of `fast_GSBS`) and warns when a fit is at its limit. GSBS can return one state more than `kmax`, because with statewise detection its last step can add two boundaries at once.
+"""),
+    code('''
+too_small = states.fit_gsbs(run1, kmax=30)[0]
+print(too_small.nstates, "states with kmax =", too_small.kmax)
+'''),
+    md("""
+## What the fitted object holds
+
+Everything GSBS found is in the fitted object, for the best number of states and, through the `get_` methods, for any other number it tried.
+"""),
+    code('''
+held = pd.DataFrame([
+    ("nstates", gsbs.nstates, "the chosen number of states"),
+    ("tdists", gsbs.tdists.shape, "t-distance for every number of states (index k = k states)"),
+    ("bounds", gsbs.bounds.shape, "non-zero at the first volume of every state; the value is the step that added it"),
+    ("deltas", gsbs.deltas.shape, "the same as True or False"),
+    ("states", gsbs.states.shape, "the state of every volume, counting from 1"),
+    ("strengths", gsbs.strengths.shape, "1 minus the correlation between the patterns before and after each boundary"),
+    ("state_patterns", gsbs.state_patterns.shape, "the mean pattern of every state: states by features"),
+    ("all_bounds", gsbs.all_bounds.shape, "the boundaries of every solution (row k = k states)"),
+    ("get_bounds(k), get_states(k), get_state_patterns(k), get_strengths(k)", "", "the same for k states"),
+], columns=["attribute", "shape or value", "what it is"])
+held.style.hide(axis="index").set_properties(**{"text-align": "left"})
+'''),
+    md("""
+Two things need care when using them with the rest of this package. `state_patterns` is states by features, the transpose of our features-by-time convention (a state is a stretch of time), and it has only the parcels GSBS was given, so its rows no longer line up with the atlas table. `states.gsbs_patterns` turns it into `(400, n_states)` with the missing parcels back as NaN, using the rows that `fit_gsbs` records, or the ones we give it. `states.expand` then replaces every volume by its state's pattern, which gives `(400, T)`, the data as the segmentation describes them.
+"""),
+    code('''
+gsbs.rows = ok                              # fit_gsbs sets this itself
+P = states.gsbs_patterns(gsbs)              # (400, n_states)
+S = states.expand(P, gsbs.bounds)           # (400, T1)
+spans = states.edges(gsbs.bounds)           # [start, stop) of every state
+durations = (spans[:, 1] - spans[:, 0]) * TR
+print("patterns", P.shape, "| expanded", S.shape)
+print(f"states last {durations.min():.0f} to {durations.max():.0f} s, median {np.median(durations):.0f} s")
+'''),
+    md("""
+## State patterns, static
+
+`plotting.state_patterns` draws the patterns along the film. Below, every state is a column as wide as it lasts, with the parcels sorted by network; above, the mean of every network in every state. The columns show at once how long the states are and which parcels set each one apart.
+"""),
+    code('''
+fig = plotting.state_patterns(P, gsbs.bounds, nets, tr=TR, colours=colours,
+                              title=f"StudyForrest run 1, {gsbs.nstates} states")
+plt.show()
+'''),
+    md("""
+Many states are carried by a few networks moving together, such as the visual and dorsal attention networks rising or falling as one.
+
+On the cortical surface, every state is one map. `plotting.surface_grid` draws a column of values per map, here every state in order, with its duration above it, on one colour scale so that the maps can be compared.
+"""),
+    code('''
+titles = [f"state {i + 1}, {d:.0f} s" for i, d in enumerate(durations)]
+fig = plotting.surface_grid(P, titles, ncols=6, vmin=-1.5, vmax=1.5, label="state pattern",
+                            suptitle="Every state of run 1, in order")
+plt.show()
+'''),
+    md("""
+States are defined by being different from their neighbours, but a state can resemble one much earlier or later. Correlating every state pattern with every other shows which states recur.
+"""),
+    code('''
+similarity = np.corrcoef(P[ok].T)
+fig, ax = plt.subplots(figsize=(6.2, 5.2))
+n = len(similarity)
+im = ax.imshow(similarity, cmap="RdBu_r", vmin=-1, vmax=1, extent=(0.5, n + 0.5, n + 0.5, 0.5))
+ax.set(xlabel="state", ylabel="state", title="correlation between state patterns")
+fig.colorbar(im, ax=ax, label="r")
+plt.show()
+
+np.fill_diagonal(similarity, np.nan)
+i, j = np.unravel_index(np.nanargmax(np.triu(similarity, 2)), similarity.shape)
+print(f"most similar states that are not neighbours: {i + 1} and {j + 1}, r = {similarity[i, j]:.2f}")
+'''),
+    md("""
+The checkerboard says the run moves back and forth between a few kinds of pattern rather than through a series of unrelated ones, which is the starting point for clustering states (*State clusters*, later in the series).
+
+A boundary is a change from one pattern to the next, so it can be drawn as the difference between them. Here are the six strongest boundaries, each as the pattern after it minus the pattern before.
+"""),
+    code('''
+starts = spans[1:, 0]                      # every boundary, in volumes
+strength = gsbs.strengths[starts]
+strongest = np.sort(np.argsort(strength)[::-1][:6])
+change = P[:, strongest + 1] - P[:, strongest]
+fig = plotting.surface_grid(change, [f"{starts[b] * TR:.0f} s, strength {strength[b]:.2f}" for b in strongest],
+                            ncols=3, vmin=-2.5, vmax=2.5, label="after minus before",
+                            suptitle="The six strongest boundaries")
+plt.show()
+'''),
+    md("""
+The fitted object also keeps every coarser solution. `gsbs_patterns(gsbs, k=8)` gives the patterns for eight states (or nine, as GSBS can add two boundaries at its last step), which shows the run at a coarser grain.
+"""),
+    code('''
+P8 = states.gsbs_patterns(gsbs, k=8)
+b8 = gsbs.get_bounds(8)
+d8 = np.diff(states.edges(b8), axis=1).ravel() * TR
+fig = plotting.surface_grid(P8, [f"state {i + 1}, {d:.0f} s" for i, d in enumerate(d8)], ncols=5,
+                            label="state pattern", suptitle=f"The same run in {P8.shape[1]} states")
+plt.show()
+fig = plotting.state_patterns(P8, b8, nets, tr=TR, colours=colours, title=f"{P8.shape[1]} states")
+plt.show()
+'''),
+    md("""
+## State patterns, animated
+
+A movie shows the segmentation the way it unfolds. `animate.surface_movie` takes a dict of arrays and shows them one above the other on the same colour scale. With the data and the expanded state patterns, each frame shows the brain at that volume above the state it belongs to, so the data change from volume to volume while the state holds still until a boundary. The trace below is the boundary strength, with a line at every boundary, and the title names the state. Here are the first three minutes.
+"""),
+    code('''
+label = states.labels(gsbs.bounds)
+captions = [f"state {s} of {gsbs.nstates}" for s in label]
+anim = animate.surface_movie({"data": run1, "state": S}, tr=TR, trace=gsbs.strengths,
+                             trace_label="boundary\\nstrength", marks=starts, captions=captions,
+                             frames=np.arange(90), vmin=-2, vmax=2, height=150, fps=6,
+                             title="StudyForrest run 1")
+animate.to_html(anim)
+'''),
+    md("""
+With one frame per state, the movie becomes a summary of the run, the states in order and held for the same time each. `frames` picks the first volume of every state.
+"""),
+    code('''
+per_state = animate.surface_movie(S, tr=TR, trace=gsbs.strengths, trace_label="boundary\\nstrength",
+                                  marks=starts, frames=spans[:, 0], vmin=-1.5, vmax=1.5, height=180, fps=2,
+                                  captions=[f"state {s}, {durations[s - 1]:.0f} s" for s in label],
+                                  title="the states of run 1", label="state pattern")
+animate.to_html(per_state)
+'''),
+    md("""
+Both are saved like any movie from `animate`, as MP4 or GIF.
+"""),
+    code('''
+results = datasets.data_dir() / "results"
+results.mkdir(parents=True, exist_ok=True)
+print(animate.save(per_state, results / "studyforrest_run1_states.mp4"))
+'''),
+    md("""
+A slider lets you go through the states at your own pace. `interactive.time_slider` shows one map per volume of whatever it is given, here the expanded state patterns, with the state number below.
+"""),
+    code('''
+interactive.time_slider(S, tr=TR, trace=label.astype(float), trace_name="state", vmin=-1.5, vmax=1.5)
+'''),
+    md("""
+## Many regions
+
+Neural states are usually studied region by region, since regions differ in how fast their states change. `states.fit_gsbs` fits one region at a time; a loop over regions is all a batch needs. Here we fit every network of run 1 separately and compare how long their states last.
+"""),
+    code('''
+per_network = {}
+start = time.time()
+for net in dict.fromkeys(nets):
+    g = states.fit_gsbs(run1[nets == net], kmax=lambda n: n // 4)[0]
+    per_network[net] = g
+print(f"{len(per_network)} networks in {time.time() - start:.0f} s")
+
+summary = pd.DataFrame({
+    "parcels": [int(g.rows.sum()) for g in per_network.values()],
+    "states": [g.nstates for g in per_network.values()],
+    "median state (s)": [np.median(np.diff(states.edges(g.bounds), axis=1)) * TR for g in per_network.values()],
+}, index=list(per_network))
+fig, ax = plt.subplots(figsize=(6, 3))
+ax.barh(summary.index, summary["median state (s)"], color=[colours[n] for n in summary.index])
+ax.invert_yaxis()
+ax.set(xlabel="median state duration (s)", title="run 1, one GSBS fit per network")
+plt.show()
+summary
+'''),
+    md("""
+The visual network's states change fastest, with a median of 12 s, and the limbic network's slowest. The default network, which studies of a hierarchy of timescales across the cortex place among the slowest (Baldassano et al., 2017; Geerligs et al., 2022), is in the middle here, faster than the somatomotor and attention networks. Whole networks are coarse units for that question, since the hierarchy is usually measured in smaller regions, and one run of a group average is a demonstration of the method rather than evidence either way. Whether differences like these are more than chance needs the nulls from *Nulls*, and comparing where the boundaries of different regions fall is the subject of *Boundary alignment*.
+
+The plotting methods that come with the GSBS object itself, `plot_summary` and `plot_time_by_time_corr_mtx`, are shown in *Animations and interactive figures*.
+"""),
+]
+
+
 NOTEBOOKS.update({
     "00_getting_the_data": NB00,
     "01_nifti_as_numpy": NB01,
@@ -2409,6 +2655,7 @@ NOTEBOOKS.update({
     "05_surface_maps": NB05,
     "06b_animations_and_interactive": NB06B,
     "14_nulls": NB14,
+    "16_gsbs": NB16,
 })
 
 if __name__ == "__main__":

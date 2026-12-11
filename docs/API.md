@@ -43,7 +43,7 @@ Used in: *Region data*, *Cleaning and quality checks*
 
 Concatenated `(n_features, T_total)` data -> list of per-run `(n_features, T_run)` views (no copies).
 
-Used in: *Region data*, *Cleaning and quality checks*, *Nulls*
+Used in: *Region data*, *Cleaning and quality checks*, *Nulls*, *Neural states with GSBS*
 
 ### `runs.run_index(edges) -> np.ndarray`
 
@@ -63,13 +63,13 @@ Used in: *Nulls*
 
 `ddof=0` divides by the population SD, as `scipy.stats.zscore` does. Rows that are NaN anywhere, or constant within a run, come back NaN for that run: there is nothing to scale. How and when to z-score is a choice with consequences of its own (per run or across runs, before or after averaging voxels); the timeseries notebook sets the options side by side.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*, *Nulls*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*, *Nulls*, *Neural states with GSBS*
 
 ### `runs.valid_rows(data) -> np.ndarray`
 
 `(n_features, T)` -> `(n_features,)` boolean, True for rows that are finite at every timepoint (the rows to keep for a correlation matrix).
 
-Used in: *Region data*, *Nulls*
+Used in: *Region data*, *Nulls*, *Neural states with GSBS*
 
 ### `runs.select(data, edges, keep) -> tuple[np.ndarray, np.ndarray]`
 
@@ -331,13 +331,13 @@ Used in: none yet
 
 State number of every timepoint, `(T,)`, counting from 1.
 
-Used in: none yet
+Used in: *Neural states with GSBS*
 
 ### `states.edges(bounds, T: int | None = None) -> np.ndarray`
 
 `(n_states, 2)` array of `[start, stop)` per state, like run edges.
 
-Used in: *Nulls*
+Used in: *Nulls*, *Neural states with GSBS*
 
 ### `states.patterns(data, bounds) -> np.ndarray`
 
@@ -350,6 +350,32 @@ Used in: none yet
 Boundary strength, `(T,)`: 1 minus the correlation between the mean patterns of the states before and after each boundary (0 where there is none), as GSBS defines it. NaN rows are left out of the correlation.
 
 Used in: none yet
+
+### `states.expand(patterns, bounds) -> np.ndarray`
+
+Every timepoint replaced by its state's pattern: `(n_features, n_states)` patterns and a `(T,)` boundary vector -> `(n_features, T)`. This is what a segmentation keeps of the data.
+
+Used in: *Neural states with GSBS*
+
+### `states.at_limit(gsbs, margin: float = 0.9) -> bool`
+
+True when a fitted GSBS chose a number of states close to `kmax` (at least `margin` times it). The search never tries more than `kmax` states (`kmax + 1` with statewise detection), so a best fit at the limit may only be the best of those tried; fit again with a larger `kmax`.
+
+Used in: *Neural states with GSBS*
+
+### `states.fit_gsbs(data, kmax=None, edges=None, warn: bool = True, **kwargs) -> list`
+
+GSBS within every run of `(n_features, T)` data: a list of fitted `fast_GSBS` objects, one per run (one item for a single run).
+
+Rows with NaN anywhere are left out, since GSBS cannot use them, and every object gets `rows`, the boolean index of the rows it was fitted on, which `gsbs_patterns` uses to put the patterns back in place. `kmax` is an int or a function of the run length (default half the run, as the authors of GSBS suggest). Other keyword arguments go to `fast_GSBS` (`statewise_detection`, `finetune`, `dmin`, `y`, ...). With `warn`, a fit that is at its limit (`at_limit`) raises a warning.
+
+Used in: *Neural states with GSBS*
+
+### `states.gsbs_patterns(gsbs, k: int | None = None, n_features: int | None = None) -> np.ndarray`
+
+State patterns of a fitted GSBS as `(n_features, n_states)`, the transpose of `gsbs.get_state_patterns(k)`, with the rows left out of the fit (`gsbs.rows`, set by `fit_gsbs`) put back as NaN. `k` picks another number of states than the best.
+
+Used in: *Neural states with GSBS*
 
 ## `nulls`
 
@@ -561,6 +587,20 @@ Top left, the fit for every number of states (`tdists`, as `GSBS.tdists`, where 
 
 Used in: *Animations and interactive figures*
 
+### `plotting.state_patterns(patterns, bounds, networks=None, tr: float | None = None, colours=None, cmap=RdBu_r, vmin: float = -1.5, vmax: float = 1.5, title=None)`
+
+The state patterns of one segmentation along time: `(n_features, n_states)` patterns (`states.gsbs_patterns`) and the `(T,)` boundaries they came from.
+
+Below, every state is a column as wide as the state lasts, with the features sorted by network when `networks` is given; above, the mean of each network in every state, as steps. NaN rows are left out. Returns the figure.
+
+Used in: *Neural states with GSBS*
+
+### `plotting.surface_grid(values, titles=None, ncols: int = 6, cmap=RdBu_r, vmin: float = -1.5, vmax: float = 1.5, height: int = 130, n_rois: int = 400, networks: int = 7, suptitle=None, label: str = )`
+
+Small multiples on the surface: one map per column of `(n_rois, k)` values (state patterns, say), on one colour scale, with `titles` above them. Returns the figure.
+
+Used in: *Neural states with GSBS*
+
 ## `animate`
 
 Movies of brain data over time, with matplotlib only.
@@ -571,25 +611,25 @@ Wrap `draw(t)`, which updates `fig` for frame `t`, as an animation of `n_frames`
 
 Used in: *Animations and interactive figures*
 
-### `animate.surface_movie(values, tr: float | None = None, trace=None, trace_label: str = , cmap=RdBu_r, vmin: float = -2.5, vmax: float = 2.5, height: int = 200, fps: float = 8, title: str = , n_rois: int = 400, networks: int = 7, frames=None, label: str = z)`
+### `animate.surface_movie(values, tr: float | None = None, trace=None, trace_label: str = , cmap=RdBu_r, vmin: float = -2.5, vmax: float = 2.5, height: int = 200, fps: float = 8, title: str = , n_rois: int = 400, networks: int = 7, frames=None, label: str = z, marks=None, captions=None)`
 
 A movie of one value per parcel per timepoint, `(n_rois, T)`, on the four surface views.
 
-Below the brain runs `trace` (a `(T,)` series such as head motion or a network's mean; by default the mean over parcels) with a cursor at the current frame. `frames` picks which timepoints to show (default all). NaN parcels show the grey anatomy.
+`values` can also be a dict of such arrays, `{name: (n_rois, T)}`, shown one above the other on the same colour scale (the data and its state patterns from `states.expand`, say). Below the brain runs `trace` (a `(T,)` series such as head motion or a network's mean; by default the mean over parcels of the first array) with a cursor at the current frame, and a thin line at every timepoint in `marks` (boundaries, say). `frames` picks which timepoints to show (default all), and `captions` adds a text per timepoint to the title (which state it is, say). NaN parcels show the grey anatomy.
 
-Used in: *Animations and interactive figures*
+Used in: *Animations and interactive figures*, *Neural states with GSBS*
 
 ### `animate.to_html(anim)`
 
 Show an animation in a notebook: an MP4 video when ffmpeg is available, otherwise a player over the frames (larger, and limited by `matplotlib.rcParams['animation.embed_limit']`).
 
-Used in: *Animations and interactive figures*
+Used in: *Animations and interactive figures*, *Neural states with GSBS*
 
 ### `animate.save(anim, path, fps: float | None = None, dpi: int = 100)`
 
 Write an animation to `path`: `.mp4` with ffmpeg, `.gif` with Pillow (larger files, but they play anywhere, slides included). Returns the path.
 
-Used in: *Animations and interactive figures*
+Used in: *Animations and interactive figures*, *Neural states with GSBS*
 
 ## `interactive`
 
@@ -599,7 +639,7 @@ Figures to explore by hand in a notebook: sliders with ipywidgets, hover and zoo
 
 A surface map of `(n_rois, T)` values with a slider and a play button over time. Frames are drawn on demand with `surface.parcel_painter`. Returns the widget.
 
-Used in: *Animations and interactive figures*
+Used in: *Animations and interactive figures*, *Neural states with GSBS*
 
 ### `interactive.matrix(m, labels, networks=None, title: str = , zmin: float = -1, zmax: float = 1, colorscale: str = RdBu_r)`
 
@@ -627,7 +667,7 @@ Getting open naturalistic fMRI data onto disk, with nothing but HTTP.
 
 Download folder: `$FMRI_BASICS_DATA` if set, else `~/fmri_basics_data`. In Colab, point it at a Drive folder to keep downloads between sessions.
 
-Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*, *Animations and interactive figures*
+Used in: *Getting the data*, *NIfTI files as numpy arrays*, *Region data*, *Maps on the cortical surface*, *Animations and interactive figures*, *Neural states with GSBS*
 
 ### `datasets.download(url: str, dest, quiet: bool = False) -> Path`
 
@@ -697,4 +737,4 @@ Each run is a 1 GB voxel array; it is averaged into Schaefer parcels while it do
 
 `annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech` (1 while someone speaks); `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
 
-Used in: *Nulls*
+Used in: *Nulls*, *Neural states with GSBS*

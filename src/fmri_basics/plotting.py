@@ -298,3 +298,91 @@ def segmentation(data, bounds, strengths=None, tdists=None, tr: float | None = N
     if title:
         fig.suptitle(title, x=0.01, ha="left")
     return fig
+
+
+def state_patterns(patterns, bounds, networks=None, tr: float | None = None, colours=None,
+                   cmap="RdBu_r", vmin: float = -1.5, vmax: float = 1.5, title=None):
+    """The state patterns of one segmentation along time: ``(n_features, n_states)`` patterns
+    (``states.gsbs_patterns``) and the ``(T,)`` boundaries they came from.
+
+    Below, every state is a column as wide as the state lasts, with the features sorted by network
+    when ``networks`` is given; above, the mean of each network in every state, as steps. NaN rows
+    are left out. Returns the figure."""
+    import matplotlib.pyplot as plt
+    from . import states
+    p = np.asarray(patterns, float)
+    ok = np.isfinite(p).all(axis=1)
+    e = states.edges(bounds)
+    if len(e) != p.shape[1]:
+        raise ValueError(f"{p.shape[1]} patterns for {len(e)} states.")
+    scale = tr or 1
+    x_edges = np.r_[e[:, 0], e[-1, 1]] * scale
+    fig = plt.figure(figsize=(12, 6.5), layout="constrained")
+    grid = fig.add_gridspec(2, 2, height_ratios=[1, 2.2], width_ratios=[60, 1])
+    ax_n = fig.add_subplot(grid[0, 0])
+    ax_p = fig.add_subplot(grid[1, 0], sharex=ax_n)
+    ax_c = fig.add_subplot(grid[1, 1])
+    if networks is not None:
+        nets = np.asarray(networks)[ok]
+        idx, sorted_nets = network_order(nets)
+        shown = p[ok][idx]
+        for name in dict.fromkeys(sorted_nets):
+            m = np.nanmean(p[ok][nets == name], axis=0)
+            ax_n.stairs(m, x_edges, color=(colours or {}).get(name, None), lw=1.6, label=name)
+        ax_n.legend(fontsize=7, frameon=False, ncol=1, loc="upper left", bbox_to_anchor=(1, 1))
+    else:
+        shown, sorted_nets = p[ok], None
+        ax_n.stairs(np.nanmean(shown, axis=0), x_edges, color="0.3", lw=1.6)
+    ax_n.axhline(0, color="k", lw=0.5)
+    ax_n.set_ylabel("network mean")
+    ax_n.tick_params(labelbottom=False)
+    mesh = ax_p.pcolormesh(x_edges, np.arange(shown.shape[0] + 1) - 0.5, shown, cmap=cmap,
+                           vmin=vmin, vmax=vmax)
+    ax_p.invert_yaxis()
+    if sorted_nets is not None:
+        ticks, names = [], []
+        for name, a, b in _group_bounds(sorted_nets):
+            ax_p.axhline(b - 0.5, color="k", lw=0.5)
+            ticks.append((a + b) / 2 - 0.5)
+            names.append(name)
+        ax_p.set_yticks(ticks, names, fontsize=8)
+    else:
+        ax_p.set_ylabel("features")
+    for t in x_edges[1:-1]:
+        ax_p.axvline(t, color="k", lw=0.3, alpha=0.5)
+    ax_p.set_xlabel("time (s)" if tr else "time (TR)")
+    fig.colorbar(mesh, cax=ax_c, label="state pattern")
+    if title:
+        fig.suptitle(title, x=0.01, ha="left")
+    return fig
+
+
+def surface_grid(values, titles=None, ncols: int = 6, cmap="RdBu_r", vmin: float = -1.5,
+                 vmax: float = 1.5, height: int = 130, n_rois: int = 400, networks: int = 7,
+                 suptitle=None, label: str = ""):
+    """Small multiples on the surface: one map per column of ``(n_rois, k)`` values (state
+    patterns, say), on one colour scale, with ``titles`` above them. Returns the figure."""
+    import matplotlib as mpl
+    import matplotlib.pyplot as plt
+    from .surface import parcel_painter
+    v = np.asarray(values, float)
+    if v.ndim == 1:
+        v = v[:, None]
+    k = v.shape[1]
+    nrows = int(np.ceil(k / ncols))
+    paint = parcel_painter(n_rois, networks, cmap, vmin, vmax, height)
+    first = paint(v[:, 0])
+    w = 2.6 * first.shape[1] / first.shape[0] * 0.5
+    fig, axes = plt.subplots(nrows, ncols, figsize=(w * ncols, 1.45 * nrows + 0.6),
+                             layout="constrained", squeeze=False)
+    for i, ax in enumerate(axes.flat):
+        ax.set_axis_off()
+        if i < k:
+            ax.imshow(first if i == 0 else paint(v[:, i]), interpolation="nearest")
+            if titles is not None:
+                ax.set_title(titles[i], fontsize=8, loc="left")
+    fig.colorbar(mpl.cm.ScalarMappable(mpl.colors.Normalize(vmin, vmax), cmap), ax=axes,
+                 shrink=0.6, label=label)
+    if suptitle:
+        fig.suptitle(suptitle, x=0.01, ha="left")
+    return fig

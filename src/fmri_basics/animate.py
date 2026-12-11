@@ -30,32 +30,46 @@ def movie(fig, draw, n_frames: int, fps: float = 8):
 def surface_movie(values, tr: float | None = None, trace=None, trace_label: str = "",
                   cmap="RdBu_r", vmin: float = -2.5, vmax: float = 2.5, height: int = 200,
                   fps: float = 8, title: str = "", n_rois: int = 400, networks: int = 7,
-                  frames=None, label: str = "z"):
+                  frames=None, label: str = "z", marks=None, captions=None):
     """A movie of one value per parcel per timepoint, ``(n_rois, T)``, on the four surface views.
 
+    ``values`` can also be a dict of such arrays, ``{name: (n_rois, T)}``, shown one above the
+    other on the same colour scale (the data and its state patterns from ``states.expand``, say).
     Below the brain runs ``trace`` (a ``(T,)`` series such as head motion or a network's mean;
-    by default the mean over parcels) with a cursor at the current frame. ``frames`` picks which
-    timepoints to show (default all). NaN parcels show the grey anatomy."""
+    by default the mean over parcels of the first array) with a cursor at the current frame, and
+    a thin line at every timepoint in ``marks`` (boundaries, say). ``frames`` picks which
+    timepoints to show (default all), and ``captions`` adds a text per timepoint to the title
+    (which state it is, say). NaN parcels show the grey anatomy."""
     import matplotlib as mpl
     import matplotlib.pyplot as plt
     from .surface import parcel_painter
-    x = features_by_time(np.asarray(values, float))
-    T = x.shape[1]
+    panels = values if isinstance(values, dict) else {"": values}
+    panels = {k: features_by_time(np.asarray(v, float)) for k, v in panels.items()}
+    first = next(iter(panels.values()))
+    T = first.shape[1]
     frames = np.arange(T) if frames is None else np.asarray(frames)
     paint = parcel_painter(n_rois, networks, cmap, vmin, vmax, height)
-    trace = np.nanmean(x, axis=0) if trace is None else np.asarray(trace, float)
+    trace = np.nanmean(first, axis=0) if trace is None else np.asarray(trace, float)
     t_axis = np.arange(T) * (tr or 1)
+    n = len(panels)
 
-    fig = plt.figure(figsize=(8, 5.6), layout="constrained")
-    grid = fig.add_gridspec(2, 2, height_ratios=[4, 1], width_ratios=[40, 1])
-    ax_b = fig.add_subplot(grid[0, 0])
-    ax_c = fig.add_subplot(grid[0, 1])
-    ax_t = fig.add_subplot(grid[1, :])
-    img = ax_b.imshow(paint(x[:, frames[0]]), interpolation="nearest")
-    ax_b.set_axis_off()
-    head = ax_b.set_title("", loc="left", fontsize=10)
+    fig = plt.figure(figsize=(8, 1.2 + 3.4 * n), layout="constrained")
+    grid = fig.add_gridspec(n + 1, 2, height_ratios=[4] * n + [1.2], width_ratios=[40, 1])
+    images, head = [], None
+    for i, (name, x) in enumerate(panels.items()):
+        ax_b = fig.add_subplot(grid[i, 0])
+        images.append(ax_b.imshow(paint(x[:, frames[0]]), interpolation="nearest"))
+        ax_b.set_axis_off()
+        if name:
+            ax_b.text(0, 0.5, name, transform=ax_b.transAxes, rotation=90, ha="right", va="center")
+        if i == 0:
+            head = ax_b.set_title("", loc="left", fontsize=10)
+    ax_c = fig.add_subplot(grid[:n, 1])
     fig.colorbar(mpl.cm.ScalarMappable(mpl.colors.Normalize(vmin, vmax), cmap), cax=ax_c, label=label)
+    ax_t = fig.add_subplot(grid[n, :])
     ax_t.plot(t_axis, trace, color="0.3", lw=1)
+    for m in ([] if marks is None else np.asarray(marks)):
+        ax_t.axvline(t_axis[int(m)], color="0.6", lw=0.5)
     cursor = ax_t.axvline(t_axis[frames[0]], color="tab:red", lw=1.5)
     ax_t.set_xlim(t_axis[0], t_axis[-1])
     ax_t.set_xlabel("time (s)" if tr else "time (TR)")
@@ -63,11 +77,13 @@ def surface_movie(values, tr: float | None = None, trace=None, trace_label: str 
 
     def draw(i):
         t = frames[i]
-        img.set_data(paint(x[:, t]))
+        for img, x in zip(images, panels.values()):
+            img.set_data(paint(x[:, t]))
         cursor.set_xdata([t_axis[t], t_axis[t]])
         when = f"{t_axis[t]:.0f} s" if tr else f"TR {t}"
-        head.set_text(f"{title}  {when}".strip())
-        return img, cursor, head
+        extra = f"  {captions[t]}" if captions is not None else ""
+        head.set_text(f"{title}  {when}{extra}".strip())
+        return (*images, cursor, head)
 
     return movie(fig, draw, len(frames), fps)
 
