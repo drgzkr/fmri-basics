@@ -20,6 +20,7 @@ A Python package (`src/fmri_basics/`) and a series of Colab tutorials (`notebook
 | `src/fmri_basics/qc.py` | framewise displacement, pattern change, DVARS, temporal SNR, power spectra |
 | `src/fmri_basics/states.py` | neural states from boundary vectors (GSBS style): labels, edges, mean patterns, boundary strengths; `fit_gsbs` (per run, NaN rows left out, at-limit warning), `gsbs_patterns` (back to features by states), `expand` |
 | `src/fmri_basics/nulls.py` | nulls within runs, each stating what it keeps and destroys: circular shift, phase-randomised (shared or own phases), shuffled timepoints; boundary shift, state shuffle, random boundaries; null distributions |
+| `src/fmri_basics/stats.py` | permutation p-values with the +1 (one- or two-sided), Bonferroni, Holm, Benjamini-Hochberg FDR (NaN kept out of the family), maximum-statistic FWE across regions, correlation at every circular shift through the FFT (`circular_xcorr`, `shift_test`), moving-block bootstrap within runs |
 | `src/fmri_basics/surface.py` | maps on the inflated fsaverage surface (parcel maps through the Schaefer annotation files, voxel maps through `vol_to_surf`), and `parcel_painter` for many maps fast |
 | `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars, time-by-time matrices with states, segmentation summaries, state patterns along time, small multiples on the surface |
 | `src/fmri_basics/animate.py` | movies (surface over time, several arrays stacked, any figure), shown in notebooks or saved as MP4 and GIF |

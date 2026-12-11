@@ -319,3 +319,37 @@ def test_gsbs_helpers_without_fitting():
         states.expand(p[:, :2], b)
     fig = plotting.state_patterns(p, b, networks=["A", "A", "B", "B"], tr=2.0)
     assert len(fig.axes) == 3
+
+
+def test_p_values_and_corrections():
+    from fmri_basics import stats
+    null = np.arange(1, 100, dtype=float)          # 99 draws
+    assert stats.p_value(100.0, null) == pytest.approx(1 / 100)        # never zero
+    assert stats.p_value(50.0, null) == pytest.approx(51 / 100)
+    assert np.isnan(stats.p_value(np.nan, null))
+    sym = np.r_[-null, null]
+    assert stats.p_value(-150.0, sym, "abs") == stats.p_value(150.0, sym, "abs")
+    p = np.array([0.01, 0.04, 0.03, np.nan, 0.5])
+    np.testing.assert_allclose(stats.bonferroni(p), [0.04, 0.16, 0.12, np.nan, 1.0])
+    np.testing.assert_allclose(stats.holm(p), [0.04, 0.09, 0.09, np.nan, 0.5])
+    np.testing.assert_allclose(stats.fdr_bh(p), [0.04, 0.16 / 3, 0.16 / 3, np.nan, 0.5])
+    rng = np.random.default_rng(0)
+    pmax, thr = stats.max_statistic(np.array([0.0, 5.0, np.nan]), rng.standard_normal((999, 3)), "abs")
+    assert pmax[1] == pytest.approx(1 / 1000) and np.isnan(pmax[2]) and 1 < thr < 3
+
+
+def test_shift_test_and_block_bootstrap():
+    from fmri_basics import stats
+    rng = np.random.default_rng(1)
+    a, b = rng.standard_normal((3, 40)), rng.standard_normal(40)
+    c = stats.circular_xcorr(a, b)
+    assert c[2, 5] == pytest.approx(np.corrcoef(a[2], np.roll(b, 5))[0, 1])
+    X, y = rng.standard_normal((4, 110)), rng.standard_normal(110)
+    edges = runs.edges_from_lengths([50, 60])
+    obs, null = stats.shift_test(X, y, edges, n=20)
+    Z, yz = runs.zscore(X, edges), runs.zscore(y[None], edges)[0]
+    np.testing.assert_allclose(obs, [np.corrcoef(z, yz)[0, 1] for z in Z])
+    assert null.shape == (20, 4)
+    d = stats.block_bootstrap(lambda x: x, np.arange(110.0), 7, edges, n=5)
+    assert d.shape == (5, 110)
+    assert (d[:, :50] < 50).all() and (d[:, 50:] >= 50).all()    # no block crosses runs

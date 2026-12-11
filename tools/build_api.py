@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from build_notebooks import unwrap  # noqa: E402
 
-MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "nulls", "surface", "plotting",
+MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "nulls", "stats", "surface", "plotting",
            "animate", "interactive", "datasets")
 OUT = ROOT / "docs" / "API.md"
 

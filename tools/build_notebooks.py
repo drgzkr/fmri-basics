@@ -97,7 +97,7 @@ if KEEP_ON_DRIVE:
 '''
 
 
-MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "nulls", "surface", "plotting",
+MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "nulls", "stats", "surface", "plotting",
            "animate", "interactive", "datasets")
 _CALL = re.compile(r"\b(" + "|".join(MODULES) + r")\.([A-Za-z]\w*)\s*\(")
 _FOLDED_MODULES = {"plotting", "datasets", "animate", "interactive"}
@@ -2393,6 +2393,255 @@ How to turn a null distribution into a p-value, with the +1 that keeps it from b
 ]
 
 
+NB15 = [
+    md(f"""
+# p-values and corrections
+
+{badge("15_p_values")}
+
+A null distribution says what a measure would look like by chance, and turning it into a decision takes two more steps. The first is a p-value, the share of null copies at least as extreme as the data, which depends on how many copies were made and on which direction counts as extreme. The second, as soon as more than one region is tested, is a correction for the number of tests, and the corrections differ in what they control and in how many copies they need before they can find anything at all. In this notebook we cover:
+
+- a permutation p-value, with the +1 that keeps it from being zero
+- one-sided and two-sided tests
+- how many null copies a p-value needs, and how much it moves from one set of copies to the next
+- the correlation at every circular shift at once, which gives the observed value, the lag profile and the null in one pass
+- testing all 400 parcels, with Bonferroni, Holm, the false discovery rate and the maximum statistic
+- what each correction controls, checked on annotations that have nothing to do with the brain
+- confidence intervals for time series with the block bootstrap
+- what to report
+
+We use the StudyForrest group average from *Nulls* (Hanke et al., 2016; Gözükara et al., 2026), seven runs and 3111 volumes of two seconds, with annotations of the film. The question throughout is which parts of the cortex follow the changes in the picture, measured as the correlation of each parcel with the picture-change annotation (how much the picture changes from one volume to the next, already delayed for the haemodynamic response, as *Nulls* checks). The null is a circular shift within runs, which *Nulls* justifies for this question, since it destroys the alignment of brain and film and keeps the autocorrelation of both.
+"""),
+    code(SETUP),
+    md("## Configuration"),
+    code('''
+import pandas as pd
+from fmri_basics import datasets, nulls, plotting, runs, stats
+
+sf = datasets.studyforrest_group(n_rois=400, networks=7)
+TR, edges, table, ann = sf["tr"], sf["edges"], sf["table"], sf["annotations"]
+X = runs.zscore(sf["data"], edges)                        # (400, T), z-scored within each run
+picture = runs.zscore(ann["normdiff"][None], edges)[0]    # (T,), z-scored within each run
+nets = table["network"].to_numpy()
+tested = runs.valid_rows(X)
+print(X.shape, "in", len(edges), "runs;", tested.sum(), "parcels with data")
+'''),
+    md("""
+The first time, this streams the data from their public folder as in *Nulls*, which takes about ten minutes; later runs of the notebook read the parcel averages from disk. Both the parcels and the annotation are z-scored within each run, so that the correlation over the whole film is the average of the correlations within runs, weighted by their length.
+
+## From a null distribution to a p-value
+
+We start with one series, the mean of the visual network, and the claim that it follows the picture. `stats.shift_test` computes the correlation and 10,000 null copies of it, each with the annotation shifted by its own random offset in every run. It gives the same null as shifting the annotation with `nulls.circular_shift` and correlating again, which we check on 1000 copies, but it is far faster, for a reason that comes further down.
+"""),
+    code('''
+vis = runs.zscore(X[nets == "Vis"].mean(axis=0)[None], edges)[0]
+observed, null = stats.shift_test(vis, picture, edges, n=10000)
+
+slow = nulls.distribution(lambda a: np.corrcoef(vis, a)[0, 1],
+                          lambda g: nulls.circular_shift(picture, edges, rng=g), n=1000)
+print(f"observed r = {observed:.3f}")
+print(f"null, 2.5th to 97.5th percentile: shift_test {np.percentile(null, [2.5, 97.5]).round(3)}, "
+      f"circular_shift {np.percentile(slow, [2.5, 97.5]).round(3)}")
+'''),
+    md("""
+The p-value counts the copies at least as large as the observed value. `stats.p_value` adds one to that count and one to the number of copies, (1 + k) / (1 + n), because if the null is true the observed value is one more draw from it (Phipson & Smyth, 2010). Without the +1, a value beyond every copy gets p = 0, which no finite number of copies can support, and every p-value is slightly too small, which adds up over many tests. With it, the smallest possible p-value is 1 / (n + 1).
+"""),
+    code('''
+k = int(np.sum(null >= observed))
+print(f"copies at least as large as the observed value: {k} of {null.size}")
+print(f"p without the +1: {k / null.size:.5f}; with it: {stats.p_value(observed, null):.5f}; "
+      f"smallest possible: {1 / (null.size + 1):.5f}")
+
+fig, ax = plt.subplots(figsize=(7, 3))
+ax.hist(null, bins=60, color="0.7")
+ax.axvline(observed, color="k", lw=2)
+ax.set(xlabel="r with the picture change", ylabel="null copies",
+       title="visual network: observed (line) and 10,000 circular shifts")
+plt.show()
+'''),
+    md("""
+The visual network is beyond every copy, so its p-value is the smallest that 10,000 copies can give. A p-value from a permutation test is never smaller than one over the number of copies, so the number of copies limits the result as well as its precision.
+
+## One-sided or two-sided
+
+For the visual network we predicted the direction, since the visual cortex should respond more when the picture changes more, and the test is one-sided (`tail='greater'`). Across the cortex there is no single prediction. Some regions may respond less when the picture changes, and a test of every parcel has to count both directions as extreme, which makes it two-sided. The direction has to be chosen before looking at the data, since choosing the tail that fits the result halves the p-value without any evidence to support it.
+
+There are two ways to compute a two-sided p-value. `'two-sided'` doubles the smaller of the two one-sided p-values, which makes no assumption about the shape of the null. `'abs'` compares absolute values, which assumes the null is centred on zero, as the null of a correlation under circular shifts is. Here are all four for the parcel with the most negative correlation.
+"""),
+    code('''
+r_all, null_all = stats.shift_test(X, picture, edges, n=10000)
+k = np.nanargmin(r_all)
+print(f"{table['name'][k]}: r = {r_all[k]:.3f}, null centred on {null_all[:, k].mean():.4f}")
+pd.DataFrame({tail: [float(stats.p_value(r_all[k], null_all[:, k], tail))]
+              for tail in ("greater", "less", "two-sided", "abs")}, index=["p"]).round(4)
+'''),
+    md("""
+This parcel, in the dorsal attention network, responds less when the picture changes more, and its correlation is beyond every copy in that direction. A one-sided test in the positive direction gives p = 1 and misses it entirely, which is the cost of predicting the wrong direction. The two two-sided versions differ by a factor of two here only because the value lies beyond every copy, and `'two-sided'` doubles the smallest possible p-value; for values inside a null centred on zero they agree closely. Below we use `'abs'`, since the maximum statistic compares absolute values too.
+
+## How many copies
+
+A p-value from null copies is itself an estimate, and a different set of copies gives a slightly different value. The spread is that of a proportion, about the square root of p(1 - p) / n, so it shrinks with the number of copies and is largest, relative to p, for small p. To see it we take the parcel whose p-value is closest to 0.03 and compute its p-value 100 times, each time from a new set of 100, 1000 or 10,000 copies.
+"""),
+    code('''
+p_all = stats.p_value(r_all, null_all, "abs")
+j = np.nanargmin(np.abs(p_all - 0.03))
+print(f"{table['name'][j]}: r = {r_all[j]:.3f}, p = {p_all[j]:.4f} from 10,000 copies")
+
+fig, ax = plt.subplots(figsize=(7, 3))
+for i, n in enumerate([100, 1000, 10000]):
+    ps = np.array([stats.p_value(*stats.shift_test(X[j], picture, edges, n=n, seed=s), "abs")
+                   for s in range(100)])
+    ax.scatter(ps, i + np.random.default_rng(i).uniform(-0.2, 0.2, ps.size), s=8, color="C0", alpha=0.6)
+    print(f"{n:>6} copies: p from {ps.min():.3f} to {ps.max():.3f}, above 0.05 in {np.mean(ps > 0.05):.0%} of sets")
+ax.axvline(0.05, color="k", lw=1, ls="--")
+ax.set_yticks(range(3), ["100 copies", "1000 copies", "10,000 copies"])
+ax.set(xlabel="p-value", title="the same parcel, 100 sets of null copies each")
+plt.show()
+'''),
+    md("""
+With 100 copies the same parcel comes out anywhere between 0.01 and 0.10, and above 0.05 in about a quarter of the sets, so whether it is reported as significant depends on the seed. The p-values also come in steps of one in 101, which shows as columns in the bottom row. With 1000 copies it stays between 0.02 and 0.05, and with 10,000 between 0.028 and 0.036. A thousand copies is a reasonable minimum for one test near 0.05, and the number of copies, with the seed, belongs in the methods. Many tests need far more, as the next sections show.
+
+## The whole lag profile at once
+
+`stats.shift_test` is fast because it never shifts anything. Within a run, `stats.circular_xcorr` computes the correlation of one series with every circular shift of another from two Fourier transforms, since the cross-correlation of two series is the inverse transform of the product of one transform with the conjugate of the other. One pass gives three things that would otherwise take three loops. The unshifted correlation is the observed value, the shifts close to zero in either direction are the lag profile, and the shifts far from zero are the circular-shift null. `shift_test` draws one shift per run from those far shifts for every copy and averages the runs.
+
+The convention is that position `s` of the result is the correlation with the second series delayed by `s` volumes (`np.roll(b, s)`), so a peak at a small positive `s` means that the first series follows the second, and positions near the end of the result are negative lags. Here is the profile for the visual network in run 1, with the range of the null from shifts beyond a tenth of the run.
+"""),
+    code('''
+a, b = edges[0]
+curve = stats.circular_xcorr(vis[a:b], picture[a:b])
+n = b - a
+lags = np.arange(-8, 9)
+far = curve[int(0.1 * n): n - int(0.1 * n)]
+lo, hi = np.percentile(far, [2.5, 97.5])
+
+fig, ax = plt.subplots(figsize=(7, 3))
+ax.axhspan(lo, hi, color="0.85", label="95% of the null")
+ax.plot(lags * TR, curve[lags % n], "o-", color="C0")
+ax.axvline(0, color="k", lw=0.8)
+ax.set(xlabel="visual network this many seconds after the picture change", ylabel="r", title="run 1")
+ax.legend(frameon=False)
+plt.show()
+'''),
+    md("""
+The correlation peaks at zero, where the delay in the annotation puts it, and stays above the null for more than ten seconds afterwards. Both series change slowly, so neighbouring lags share much of their correlation, and the profile is broad on both sides of the peak, which makes a peak better read as the centre of a response than as its exact timing. Reading a peak off 17 lags is also 17 tests, which brings us to the next section.
+
+## Many regions
+
+Now every parcel. The two parcels without data stay NaN, get a NaN p-value and are not counted as tests, so the family has 398 members. Because every null copy shifts the annotation by the same offsets for every parcel, the copies keep the correlations between parcels, which the maximum statistic below relies on.
+"""),
+    code('''
+p_unc = stats.p_value(r_all, null_all, "abs")
+print(f"uncorrected p < 0.05: {np.sum(p_unc < 0.05)} of {np.isfinite(p_unc).sum()} parcels")
+print(f"expected by chance alone if no parcel followed the picture: about {0.05 * np.isfinite(p_unc).sum():.0f}")
+'''),
+    md("""
+At 0.05, each test has a 5% chance of a false positive, so 398 tests of parcels that follow nothing would give about 20 false positives, and almost certainly at least one. A correction adjusts the p-values for the size of the family, and the corrections differ in what they keep under control.
+
+- Bonferroni multiplies every p-value by the number of tests. It controls the family-wise error rate, the probability of at least one false positive, whatever the dependence between tests, and it is conservative when the tests are correlated, as neighbouring parcels are.
+- Holm (1979) applies Bonferroni step by step, from the smallest p-value up, and stops at the first test that fails. It controls the same rate under the same conditions and never rejects less than Bonferroni.
+- The false discovery rate (Benjamini & Hochberg, 1995) controls something else, the expected share of false positives among the parcels declared significant. At 0.05, about one in twenty of them may be false. It holds for independent or positively correlated tests, and finds more when there are many true effects.
+- The maximum statistic (Nichols & Holmes, 2002) compares every parcel with the largest correlation over all parcels in each null copy. It controls the family-wise error rate, like Bonferroni, but through the null itself, so it adapts to the correlations between parcels and gives a single threshold on r that every parcel has to pass.
+"""),
+    code('''
+def corrections(r, null):
+    p = stats.p_value(r, null, "abs")
+    p_max, threshold = stats.max_statistic(r, null, "abs")
+    return {"uncorrected": p, "Bonferroni": stats.bonferroni(p), "Holm": stats.holm(p),
+            "FDR": stats.fdr_bh(p), "maximum statistic": p_max}, threshold
+
+few = corrections(r_all, null_all[:1000])
+many, threshold = corrections(r_all, null_all)
+pd.DataFrame({"1000 copies": {k: int(np.sum(v < 0.05)) for k, v in few[0].items()},
+              "10,000 copies": {k: int(np.sum(v < 0.05)) for k, v in many.items()}}).T
+'''),
+    md("""
+Without a correction, 276 parcels pass. With 10,000 copies the two corrections of the family-wise error rate that work from the p-values, Bonferroni and Holm, keep 190 and 198 of them, and the maximum statistic keeps 202; it keeps the most of the three because it uses the correlations between parcels rather than assuming the worst about them. The false discovery rate keeps 267, since with this many true effects it can declare many parcels significant while keeping the share of false ones at 5%.
+
+With 1000 copies, Bonferroni and Holm find nothing at all.
+
+The smallest p-value 1000 copies can give is 1 / 1001, and Bonferroni multiplies it by 398, so no parcel can pass however strong its correlation. Bonferroni needs at least 398 / 0.05, about 8000 copies, before any parcel can pass, and Holm the same, since the smallest p-value is the first one it tests. The maximum statistic and the false discovery rate have no such floor here, but their thresholds are also estimated from the copies, so more copies give a steadier result for every method. The rule of thumb is that the smallest p-value the copies can give, 1 / (n + 1), has to be well below the threshold the correction will apply.
+
+The maps show the correlation of every parcel that passes at 0.05.
+"""),
+    code('''
+maps = np.column_stack([np.where(many[k] < 0.05, r_all, np.nan)
+                        for k in ("uncorrected", "Bonferroni", "FDR", "maximum statistic")])
+plotting.surface_grid(maps, ["uncorrected", "Bonferroni", "FDR", "maximum statistic"], ncols=4,
+                      vmin=-0.3, vmax=0.3, label="r with the picture change")
+plt.show()
+print(f"maximum statistic: |r| above {threshold:.3f} in any parcel is significant")
+'''),
+    md("""
+All four maps agree on the strongest effects, positive correlations over almost the whole visual network and much of the dorsal attention network, and negative ones mostly in the somatomotor network, and they differ in the parcels with weaker correlations. The threshold of the maximum statistic is a correlation of 0.076, twice the edge of the null for a single series (0.037 for the visual network above), which is the price of looking at 398 parcels at once.
+
+## What each correction controls
+
+A correction is a promise about what happens when there is nothing to find, and the promise can be checked. We make annotations that cannot relate to the brain, phase-randomised copies of the picture-change annotation, which keep its spectrum and so its autocorrelation, and have random timing. Each one goes through the whole procedure, 10,000 circular shifts, p-values for every parcel and every correction, and we count the parcels that pass. Every one of them is a false positive. This takes a minute or two.
+"""),
+    code('''
+N_FAKE = 200
+false_pos = {k: [] for k in many}
+for i in range(N_FAKE):
+    fake = nulls.phase_randomise(picture, edges, rng=1000 + i)
+    found, _ = corrections(*stats.shift_test(X, fake, edges, n=10000, seed=i))
+    for k, v in found.items():
+        false_pos[k].append(int(np.sum(v < 0.05)))
+
+false_pos = pd.DataFrame(false_pos)
+pd.DataFrame({"share of fake annotations with any parcel significant": (false_pos > 0).mean(),
+              "mean number of significant parcels": false_pos.mean()}).round(3)
+'''),
+    md("""
+Without a correction, 96% of the fake annotations give at least one significant parcel, about 20 on average, the 5% of 398 that chance predicts. With the maximum statistic, 5% of them give a false positive, its nominal rate, and with Bonferroni, Holm and the false discovery rate 1%. When nothing is true, every discovery is false, so the false discovery rate becomes the family-wise error rate and all four corrections keep their promise. The maximum statistic reaches 5% because its null keeps the correlations between parcels; Bonferroni and Holm stay below it because they assume the worst about those correlations, and that is the power they give up in the real data. With 200 fake annotations, these shares are estimates to within about 1.5 percentage points.
+
+When there are true effects, the two kinds of control part ways. Among the 267 parcels the false discovery rate keeps in the real data, about one in twenty, some 13, may be false, and nothing tells us which, while the family-wise corrections keep the chance of even one false positive at 5%. Which to use depends on the claim. A map of where an effect is found can tolerate a few false parcels, and a claim about one particular region cannot.
+
+## Confidence intervals with the block bootstrap
+
+A p-value says whether a value is beyond chance, and a confidence interval says how precisely the value is known. The bootstrap estimates it by resampling the data with replacement and computing the statistic again (Efron & Tibshirani, 1993). The ordinary bootstrap resamples single timepoints, which treats every volume as independent of its neighbours, so for fMRI it gives intervals that are too narrow, for the same reason that shuffling timepoints gives a null that is too narrow. The moving-block bootstrap (Künsch, 1989) resamples blocks of consecutive volumes instead, which keeps the autocorrelation within each block. `stats.block_bootstrap` draws the blocks within runs, the same blocks for every row of the data.
+
+We take the coupling between the default network and the dorsal attention network from *Nulls*, and compute its 95% interval with blocks from one volume (the ordinary bootstrap) to 80.
+"""),
+    code('''
+pair = np.vstack([X[nets == "Default"].mean(axis=0), X[nets == "DorsAttn"].mean(axis=0)])
+r_pair = np.corrcoef(pair)[0, 1]
+blocks = [1, 2, 5, 10, 20, 40, 80]
+intervals = np.array([np.percentile(stats.block_bootstrap(lambda x: np.corrcoef(x)[0, 1], pair, blk,
+                                                          edges, n=1000), [2.5, 97.5])
+                      for blk in blocks])
+
+fig, ax = plt.subplots(figsize=(7, 3))
+ax.vlines(range(len(blocks)), intervals[:, 0], intervals[:, 1], lw=6, color="C0")
+ax.axhline(r_pair, color="k", lw=1)
+ax.axhline(0, color="0.6", lw=0.8, ls="--")
+ax.set_xticks(range(len(blocks)), [f"{b}\\n({b * TR:.0f} s)" for b in blocks])
+ax.set(xlabel="block length in volumes", ylabel="r", title="default and dorsal attention networks, 95% intervals")
+plt.show()
+pd.DataFrame(intervals.round(3), index=blocks, columns=["2.5%", "97.5%"]).T
+'''),
+    md("""
+The ordinary bootstrap gives an interval from 0.056 to 0.126. It widens as the blocks get longer, up to about 20 volumes (40 s), after which it stays at about 0.01 to 0.16. The width stops growing once a block is longer than the stretch over which neighbouring volumes resemble each other, so the plateau is where to choose the block length, and a block that is too short gives the same false precision as shuffling timepoints. With blocks of 20 volumes the interval only just excludes zero, in line with the circular-shift test of the same coupling in *Nulls*.
+
+The interval describes how much the correlation would vary over other stretches of this film, watched by these 15 people, assuming the coupling is the same throughout. It says nothing about other people, which would need the individual data and a bootstrap over participants.
+
+## What to report
+
+A result from a permutation test is complete when a reader could repeat the test from the methods. Some habits that follow:
+
+- report the null as *Nulls* describes, with the number of copies and the seed
+- decide between one-sided and two-sided before looking, and say which
+- give the p-value with the +1, so that none is zero, and make enough copies for the correction to be able to pass anything (more than the number of tests divided by the threshold for Bonferroni and Holm)
+- say which correction was used, whether it controls the family-wise error rate or the false discovery rate, and how many tests the family held, leaving out regions without data
+- with the maximum statistic, give the threshold, since it is the value a region had to pass
+- report effect sizes with intervals that respect the autocorrelation, alongside the p-values
+- remember what the group average allows, which is a statement about this film in these 15 people, not about people in general.
+
+How to compare the boundaries of two segmentations, and which of these tests to use for them, comes next in *Boundary alignment*.
+"""),
+]
+
+
 NB16 = [
     md(f"""
 # Neural states with GSBS
@@ -2689,6 +2938,7 @@ NOTEBOOKS.update({
     "05_surface_maps": NB05,
     "06b_animations_and_interactive": NB06B,
     "14_nulls": NB14,
+    "15_p_values": NB15,
     "16_gsbs": NB16,
 })
 

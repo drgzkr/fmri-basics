@@ -63,13 +63,13 @@ Used in: *Nulls*
 
 `ddof=0` divides by the population SD, as `scipy.stats.zscore` does. Rows that are NaN anywhere, or constant within a run, come back NaN for that run: there is nothing to scale. How and when to z-score is a choice with consequences of its own (per run or across runs, before or after averaging voxels); the timeseries notebook sets the options side by side.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*, *Nulls*, *Neural states with GSBS*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*, *Nulls*, *p-values and corrections*, *Neural states with GSBS*
 
 ### `runs.valid_rows(data) -> np.ndarray`
 
 `(n_features, T)` -> `(n_features,)` boolean, True for rows that are finite at every timepoint (the rows to keep for a correlation matrix).
 
-Used in: *Region data*, *Nulls*, *Neural states with GSBS*
+Used in: *Region data*, *Nulls*, *p-values and corrections*, *Neural states with GSBS*
 
 ### `runs.select(data, edges, keep) -> tuple[np.ndarray, np.ndarray]`
 
@@ -389,7 +389,7 @@ Keeps: each row's values, its autocorrelation and spectrum (apart from one seam 
 
 `min_shift` is the smallest offset as a fraction of the run (default 10%), so that a copy is never nearly the original; offsets are drawn uniformly between it and the run length minus it. Shifting the other series instead gives the same null for a correlation.
 
-Used in: *Nulls*
+Used in: *Nulls*, *p-values and corrections*
 
 ### `nulls.phase_randomise(data, edges=None, rng=None, shared: bool = True) -> np.ndarray`
 
@@ -399,7 +399,7 @@ Keeps: each row's mean, variance, autocorrelation and spectrum, exactly and with
 
 `shared=False` draws phases for every row separately, which destroys the correlations between rows as well: a much easier null to beat, and only the right one when those correlations are themselves the question. NaN rows stay NaN.
 
-Used in: *Nulls*
+Used in: *Nulls*, *p-values and corrections*
 
 ### `nulls.shuffle_timepoints(data, edges=None, rng=None) -> np.ndarray`
 
@@ -439,7 +439,71 @@ Used in: *Nulls*
 
 `statistic` computed on `n` nulls: `(n,)`, or `(n, ...)` when the statistic returns an array (one value per region, say). `make_null(rng)` returns one null copy, made with the generator it is given, so the whole distribution is reproducible from `seed`.
 
-Used in: *Nulls*
+Used in: *Nulls*, *p-values and corrections*
+
+## `stats`
+
+From a null distribution to a p-value, and from many p-values to a decision.
+
+### `stats.p_value(observed, null, tail: str = greater) -> np.ndarray`
+
+Permutation p-value: `(1 + draws at least as extreme as observed) / (1 + draws)`.
+
+The +1 counts the observed value as one more draw from the null, which it is if the null is true (Phipson & Smyth, 2010), so p is never 0 and its smallest value is `1 / (n + 1)`. `null` is `(n_draws,)` or `(n_draws, ...)` with `observed` shaped like one draw.
+
+`tail`: `'greater'` (is the observed value larger than chance?), `'less'`, or for a two-sided test `'two-sided'`, twice the smaller of the two one-sided p-values (capped at 1), which makes no assumption about the shape of the null, or `'abs'`, which compares absolute values and suits a null centred on zero, such as a correlation under a circular shift. NaN observed values give NaN; NaN draws are left out.
+
+Used in: *p-values and corrections*
+
+### `stats.bonferroni(p) -> np.ndarray`
+
+Bonferroni-adjusted p-values: each multiplied by the number of tests (NaN not counted), capped at 1. Controls the family-wise error rate whatever the dependence between tests.
+
+Used in: *p-values and corrections*
+
+### `stats.holm(p) -> np.ndarray`
+
+Holm-Bonferroni adjusted p-values (Holm, 1979). Controls the family-wise error rate as Bonferroni does, under any dependence, and rejects at least as much. NaN stays NaN and is not counted.
+
+Used in: *p-values and corrections*
+
+### `stats.fdr_bh(p) -> np.ndarray`
+
+Benjamini-Hochberg adjusted p-values (q-values; Benjamini & Hochberg, 1995). Rejecting every test with q at or below a level controls the expected share of false discoveries among the rejections at that level, for independent or positively dependent tests. NaN stays NaN and is not counted.
+
+Used in: *p-values and corrections*
+
+### `stats.max_statistic(observed, null, tail: str = greater, alpha: float = 0.05)`
+
+Family-wise error control from the maximum statistic (Nichols & Holmes, 2002): `(p_fwe, threshold)`.
+
+`null` is `(n_draws, n_regions)`, and every draw has to come from one null copy of the whole data (the same shift, the same phases) for every region, so that the null keeps the dependence between regions. Each region is compared with the largest value over all regions in every draw, and `threshold` is the `1 - alpha` quantile of those maxima, the value a region needs to pass. `tail` is `'greater'`, `'less'` or `'abs'` (compare absolute values). NaN regions are left out of the maxima and get NaN.
+
+Used in: *p-values and corrections*
+
+### `stats.circular_xcorr(a, b) -> np.ndarray`
+
+The correlation of `a` with `b` at every circular shift of `b`: `out[..., s]` is `corr(a, np.roll(b, s))`, for `s` from 0 to `T - 1`.
+
+`np.roll(b, s)` delays `b` by `s` timepoints, so a peak at a small positive `s` means that `a` follows `b` (`b` leads), and shifts near `T` are negative lags. `a` is `(T,)` or `(n_features, T)`, `b` is `(T,)` or shaped like `a`. Two FFTs give all `T` correlations at once, which is the observed value (`s = 0`), the lag profile (`s` near 0 or `T`) and the circular-shift null (everything else). One run only: for several runs use `shift_test`. Rows that are constant or contain NaN give NaN.
+
+Used in: *p-values and corrections*
+
+### `stats.shift_test(a, b, edges=None, n: int = 1000, seed=0, min_shift: float = 0.1)`
+
+The correlation of every row of `a` with `b`, and its circular-shift null: `(observed, null)`, `(n_features,)` and `(n, n_features)`.
+
+Within every run the correlation is computed at every shift with `circular_xcorr`. The observed value is the mean over runs of the unshifted correlation, weighted by run length, which is the correlation over the whole data once every run of both is z-scored. A null draw picks one shift per run, between `min_shift` and `1 - min_shift` of the run as in `nulls.circular_shift`, the same for every row, and averages the correlations at those shifts in the same way. The draws are therefore exact circular shifts, and because a draw shifts every row together the null keeps the dependence between rows that `max_statistic` needs.
+
+Used in: *p-values and corrections*
+
+### `stats.block_bootstrap(statistic, data, block: int, edges=None, n: int = 1000, seed=0) -> np.ndarray`
+
+`statistic` on `n` copies of `data` resampled in blocks of timepoints: `(n,)` or `(n, ...)`.
+
+A moving-block bootstrap (Künsch, 1989): within every run, blocks of `block` consecutive timepoints are drawn with replacement and laid end to end until the run is full, the same blocks for every row of `data` (`(T,)` or `(n_features, T)`; put two series to compare in two rows). No block crosses from one run into the next. Keeps: the autocorrelation within blocks and the relation between rows. Destroys: dependence over longer distances than a block, which is why the block has to be longer than the autocorrelation; `block=1` is the ordinary bootstrap of timepoints. Percentiles of the result give a confidence interval for the statistic over stretches of the same data, assuming the process is stationary.
+
+Used in: *p-values and corrections*
 
 ## `surface`
 
@@ -599,7 +663,7 @@ Used in: *Neural states with GSBS*
 
 Small multiples on the surface: one map per column of `(n_rois, k)` values (state patterns, say), on one colour scale, with `titles` above them. Returns the figure.
 
-Used in: *Neural states with GSBS*
+Used in: *p-values and corrections*, *Neural states with GSBS*
 
 ## `animate`
 
@@ -737,4 +801,4 @@ Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it do
 
 `annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech`; `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
 
-Used in: *Nulls*, *Neural states with GSBS*
+Used in: *Nulls*, *p-values and corrections*, *Neural states with GSBS*
