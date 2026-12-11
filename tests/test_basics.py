@@ -296,29 +296,33 @@ def test_nulls_keep_what_they_say():
     assert d.shape == (5,) and (d == 7).all()
 
 
-def test_gsbs_helpers_without_fitting():
+def test_state_patterns_figure():
     import matplotlib
     matplotlib.use("Agg")
-    from fmri_basics import plotting, states
-
-    class Fitted:                       # stands in for a fitted GSBS: patterns are states by features
-        kmax, nstates = 20, 3
-        rows = np.array([True, False, True, True])
-
-        def get_state_patterns(self, k=None):
-            return np.arange(9, dtype=float).reshape(3, 3)
-
-    p = states.gsbs_patterns(Fitted())
-    assert p.shape == (4, 3) and np.isnan(p[1]).all() and p[0, 1] == 3
-    assert not states.at_limit(Fitted())
+    from fmri_basics import plotting
+    p = np.arange(12, dtype=float).reshape(4, 3)
+    p[1] = np.nan
     b = np.zeros(12, bool)
     b[[4, 8]] = True
-    s = states.expand(p, b)
-    assert s.shape == (4, 12) and (s[0, :4] == 0).all() and (s[0, 8:] == 6).all()
-    with pytest.raises(ValueError):
-        states.expand(p[:, :2], b)
     fig = plotting.state_patterns(p, b, networks=["A", "A", "B", "B"], tr=2.0)
     assert len(fig.axes) == 3
+
+
+def test_fit_gsbs_per_run_with_nan_rows():
+    pytest.importorskip("statesegmentation")
+    from fmri_basics import states
+    rng = np.random.default_rng(0)
+    pattern = rng.standard_normal((6, 3))
+    x = np.repeat(pattern, 10, axis=1) + 0.1 * rng.standard_normal((6, 30))
+    x = np.concatenate([x, x], axis=1)
+    x[2] = np.nan
+    fits = states.fit_gsbs(x, kmax=6, edges=runs.edges_from_lengths([30, 30]), warn=False)
+    assert len(fits) == 2
+    for g in fits:
+        assert g.rows.tolist() == [True, True, False, True, True, True]
+        assert g.state_patterns.shape[1] == 5 and len(g.states) == 30
+        assert sorted(np.flatnonzero(g.deltas)) == [10, 20]
+
 
 
 def test_p_values_and_corrections():

@@ -1,13 +1,14 @@
-"""Neural states from boundaries: labels per timepoint, state edges and mean state patterns.
+"""Neural states: GSBS fitted within runs, and states from boundaries that GSBS did not find.
 
-A segmentation is given as ``bounds``, a ``(T,)`` vector that is non-zero at the first timepoint
-of every new state, as GSBS returns it (``GSBS.bounds`` or ``GSBS.get_bounds(k)``; its values
-record the order in which the boundaries were found, which these functions ignore). A list of
-boundary timepoints works too. Data are features by time, ``(n_features, T)``.
+``fit_gsbs`` fits GSBS (``fast_GSBS`` from the ``statesegmentation`` package) once per run and
+returns the package's own objects. Use their attributes for everything a fit gives
+(``states``, ``deltas``, ``bounds``, ``state_patterns``, ``strengths``, ``tdists`` and the
+``get_`` methods for other numbers of states); nothing here replaces them.
 
-``fit_gsbs`` fits GSBS (``fast_GSBS`` from the ``statesegmentation`` package) within every run,
-with the checks that a fit needs; ``gsbs_patterns`` and ``expand`` turn a fitted object's state
-patterns into this package's features-by-time arrays.
+The other functions work on any segmentation given as ``bounds``, a ``(T,)`` vector that is
+non-zero at the first timepoint of every new state (as GSBS returns it) or a list of boundary
+timepoints: annotated event boundaries, null boundaries from ``nulls``, or boundaries applied to
+other data than they were found in. Data are features by time, ``(n_features, T)``.
 """
 from __future__ import annotations
 
@@ -65,35 +66,25 @@ def strengths(data, bounds) -> np.ndarray:
     return out
 
 
-def expand(patterns, bounds) -> np.ndarray:
-    """Every timepoint replaced by its state's pattern: ``(n_features, n_states)`` patterns and a
-    ``(T,)`` boundary vector -> ``(n_features, T)``. This is what a segmentation keeps of the data."""
-    p = np.asarray(patterns, float)
-    lab = labels(bounds)
-    if lab.max() != p.shape[1]:
-        raise ValueError(f"{p.shape[1]} state patterns for {lab.max()} states; patterns are "
-                         "(n_features, n_states), as gsbs_patterns returns them.")
-    return p[:, lab - 1]
-
-
-def at_limit(gsbs, margin: float = 0.9) -> bool:
-    """True when a fitted GSBS chose a number of states close to ``kmax`` (at least ``margin``
-    times it). The search never tries more than ``kmax`` states (``kmax + 1`` with statewise
-    detection), so a best fit at the limit may only be the best of those tried; fit again with a
-    larger ``kmax``."""
-    return gsbs.nstates >= margin * gsbs.kmax
-
-
 def fit_gsbs(data, kmax=None, edges=None, warn: bool = True, **kwargs) -> list:
     """GSBS within every run of ``(n_features, T)`` data: a list of fitted ``fast_GSBS`` objects,
-    one per run (one item for a single run).
+    one per run (one item for a single run), to be used through their own attributes.
 
-    Rows with NaN anywhere are left out, since GSBS cannot use them, and every object gets
-    ``rows``, the boolean index of the rows it was fitted on, which ``gsbs_patterns`` uses to put
-    the patterns back in place. ``kmax`` is an int or a function of the run length (default half
-    the run, as the authors of GSBS suggest). Other keyword arguments go to ``fast_GSBS``
-    (``statewise_detection``, ``finetune``, ``dmin``, ``y``, ...). With ``warn``, a fit that is at
-    its limit (``at_limit``) raises a warning."""
+    It solves what a plain loop over runs leaves to be remembered each time:
+
+    - every run is fitted on its own, so no state spans the gap between two runs;
+    - rows with NaN anywhere in ``data`` are left out of every run (GSBS cannot use them), so all
+      runs are fitted on the same rows and their state patterns line up; each object gets
+      ``rows``, the boolean index of those rows, so that ``state_patterns.T`` can be put back
+      into the full ``(n_features, n_states)`` with NaN for the rest;
+    - ``kmax`` is an int or a function of the run length (default half the run, as the authors of
+      GSBS suggest), since runs differ in length;
+    - with ``warn``, a fit that chose at least 90% of ``kmax`` states raises a warning, since the
+      best number of states may then lie beyond what was tried;
+    - the data stay features by time, like everything else here, and are transposed for GSBS.
+
+    Other keyword arguments go to ``fast_GSBS`` (``statewise_detection``, ``finetune``, ``dmin``,
+    ``y``, ...)."""
     import warnings
     from statesegmentation import fast_GSBS
     from .runs import check_edges, single_run
@@ -107,21 +98,8 @@ def fit_gsbs(data, kmax=None, edges=None, warn: bool = True, **kwargs) -> list:
         g = fast_GSBS(kmax=k, x=x[rows, a:b].T, **kwargs)
         g.fit(showProgressBar=False)
         g.rows = rows
-        if warn and at_limit(g):
+        if warn and g.nstates >= 0.9 * g.kmax:
             warnings.warn(f"run {i}: GSBS chose {g.nstates} states with kmax = {k}; "
                           "fit again with a larger kmax.", stacklevel=2)
         fits.append(g)
     return fits
-
-
-def gsbs_patterns(gsbs, k: int | None = None, n_features: int | None = None) -> np.ndarray:
-    """State patterns of a fitted GSBS as ``(n_features, n_states)``, the transpose of
-    ``gsbs.get_state_patterns(k)``, with the rows left out of the fit (``gsbs.rows``, set by
-    ``fit_gsbs``) put back as NaN. ``k`` picks another number of states than the best."""
-    p = np.asarray(gsbs.get_state_patterns(k), float).T
-    rows = getattr(gsbs, "rows", None)
-    if rows is None:
-        return p
-    out = np.full((len(rows) if n_features is None else n_features, p.shape[1]), np.nan)
-    out[np.asarray(rows)] = p
-    return out

@@ -303,7 +303,7 @@ def segmentation(data, bounds, strengths=None, tdists=None, tr: float | None = N
 def state_patterns(patterns, bounds, networks=None, tr: float | None = None, colours=None,
                    cmap="RdBu_r", vmin: float = -1.5, vmax: float = 1.5, title=None):
     """The state patterns of one segmentation along time: ``(n_features, n_states)`` patterns
-    (``states.gsbs_patterns``) and the ``(T,)`` boundaries they came from.
+    (``gsbs.state_patterns.T`` for a fitted GSBS) and the ``(T,)`` boundaries they came from.
 
     Below, every state is a column as wide as the state lasts, with the features sorted by network
     when ``networks`` is given; above, the mean of each network in every state, as steps. NaN rows

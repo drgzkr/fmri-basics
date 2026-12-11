@@ -34,7 +34,7 @@ def surface_movie(values, tr: float | None = None, trace=None, trace_label: str 
     """A movie of one value per parcel per timepoint, ``(n_rois, T)``, on the four surface views.
 
     ``values`` can also be a dict of such arrays, ``{name: (n_rois, T)}``, shown one above the
-    other on the same colour scale (the data and its state patterns from ``states.expand``, say).
+    other on the same colour scale (the data and the state pattern of every timepoint, ``patterns[:, gsbs.states - 1]``, say).
     Below the brain runs ``trace`` (a ``(T,)`` series such as head motion or a network's mean;
     by default the mean over parcels of the first array) with a cursor at the current frame, and
     a thin line at every timepoint in ``marks`` (boundaries, say). ``frames`` picks which

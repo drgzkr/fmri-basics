@@ -319,7 +319,7 @@ Used in: *Cleaning and quality checks*
 
 ## `states`
 
-Neural states from boundaries: labels per timepoint, state edges and mean state patterns.
+Neural states: GSBS fitted within runs, and states from boundaries that GSBS did not find.
 
 ### `states.as_vector(bounds, T: int | None = None) -> np.ndarray`
 
@@ -331,13 +331,13 @@ Used in: none yet
 
 State number of every timepoint, `(T,)`, counting from 1.
 
-Used in: *Neural states with GSBS*
+Used in: none yet
 
 ### `states.edges(bounds, T: int | None = None) -> np.ndarray`
 
 `(n_states, 2)` array of `[start, stop)` per state, like run edges.
 
-Used in: *Nulls*, *Neural states with GSBS*
+Used in: none yet
 
 ### `states.patterns(data, bounds) -> np.ndarray`
 
@@ -351,31 +351,17 @@ Boundary strength, `(T,)`: 1 minus the correlation between the mean patterns of 
 
 Used in: none yet
 
-### `states.expand(patterns, bounds) -> np.ndarray`
-
-Every timepoint replaced by its state's pattern: `(n_features, n_states)` patterns and a `(T,)` boundary vector -> `(n_features, T)`. This is what a segmentation keeps of the data.
-
-Used in: *Neural states with GSBS*
-
-### `states.at_limit(gsbs, margin: float = 0.9) -> bool`
-
-True when a fitted GSBS chose a number of states close to `kmax` (at least `margin` times it). The search never tries more than `kmax` states (`kmax + 1` with statewise detection), so a best fit at the limit may only be the best of those tried; fit again with a larger `kmax`.
-
-Used in: *Neural states with GSBS*
-
 ### `states.fit_gsbs(data, kmax=None, edges=None, warn: bool = True, **kwargs) -> list`
 
-GSBS within every run of `(n_features, T)` data: a list of fitted `fast_GSBS` objects, one per run (one item for a single run).
+GSBS within every run of `(n_features, T)` data: a list of fitted `fast_GSBS` objects, one per run (one item for a single run), to be used through their own attributes.
 
-Rows with NaN anywhere are left out, since GSBS cannot use them, and every object gets `rows`, the boolean index of the rows it was fitted on, which `gsbs_patterns` uses to put the patterns back in place. `kmax` is an int or a function of the run length (default half the run, as the authors of GSBS suggest). Other keyword arguments go to `fast_GSBS` (`statewise_detection`, `finetune`, `dmin`, `y`, ...). With `warn`, a fit that is at its limit (`at_limit`) raises a warning.
+It solves what a plain loop over runs leaves to be remembered each time:
+
+- every run is fitted on its own, so no state spans the gap between two runs; - rows with NaN anywhere in `data` are left out of every run (GSBS cannot use them), so all runs are fitted on the same rows and their state patterns line up; each object gets `rows`, the boolean index of those rows, so that `state_patterns.T` can be put back into the full `(n_features, n_states)` with NaN for the rest; - `kmax` is an int or a function of the run length (default half the run, as the authors of GSBS suggest), since runs differ in length; - with `warn`, a fit that chose at least 90% of `kmax` states raises a warning, since the best number of states may then lie beyond what was tried; - the data stay features by time, like everything else here, and are transposed for GSBS.
+
+Other keyword arguments go to `fast_GSBS` (`statewise_detection`, `finetune`, `dmin`, `y`, ...).
 
 Used in: *Nulls*, *Neural states with GSBS*
-
-### `states.gsbs_patterns(gsbs, k: int | None = None, n_features: int | None = None) -> np.ndarray`
-
-State patterns of a fitted GSBS as `(n_features, n_states)`, the transpose of `gsbs.get_state_patterns(k)`, with the rows left out of the fit (`gsbs.rows`, set by `fit_gsbs`) put back as NaN. `k` picks another number of states than the best.
-
-Used in: *Neural states with GSBS*
 
 ## `nulls`
 
@@ -653,7 +639,7 @@ Used in: *Animations and interactive figures*
 
 ### `plotting.state_patterns(patterns, bounds, networks=None, tr: float | None = None, colours=None, cmap=RdBu_r, vmin: float = -1.5, vmax: float = 1.5, title=None)`
 
-The state patterns of one segmentation along time: `(n_features, n_states)` patterns (`states.gsbs_patterns`) and the `(T,)` boundaries they came from.
+The state patterns of one segmentation along time: `(n_features, n_states)` patterns (`gsbs.state_patterns.T` for a fitted GSBS) and the `(T,)` boundaries they came from.
 
 Below, every state is a column as wide as the state lasts, with the features sorted by network when `networks` is given; above, the mean of each network in every state, as steps. NaN rows are left out. Returns the figure.
 
@@ -679,7 +665,7 @@ Used in: *Animations and interactive figures*
 
 A movie of one value per parcel per timepoint, `(n_rois, T)`, on the four surface views.
 
-`values` can also be a dict of such arrays, `{name: (n_rois, T)}`, shown one above the other on the same colour scale (the data and its state patterns from `states.expand`, say). Below the brain runs `trace` (a `(T,)` series such as head motion or a network's mean; by default the mean over parcels of the first array) with a cursor at the current frame, and a thin line at every timepoint in `marks` (boundaries, say). `frames` picks which timepoints to show (default all), and `captions` adds a text per timepoint to the title (which state it is, say). NaN parcels show the grey anatomy.
+`values` can also be a dict of such arrays, `{name: (n_rois, T)}`, shown one above the other on the same colour scale (the data and the state pattern of every timepoint, `patterns[:, gsbs.states - 1]`, say). Below the brain runs `trace` (a `(T,)` series such as head motion or a network's mean; by default the mean over parcels of the first array) with a cursor at the current frame, and a thin line at every timepoint in `marks` (boundaries, say). `frames` picks which timepoints to show (default all), and `captions` adds a text per timepoint to the title (which state it is, say). NaN parcels show the grey anatomy.
 
 Used in: *Animations and interactive figures*, *Neural states with GSBS*
 
