@@ -19,11 +19,12 @@ A Python package (`src/fmri_basics/`) and a series of Colab tutorials (`notebook
 | `src/fmri_basics/clean.py` | detrending, cosine high-pass, confound regression, band-pass, the 24-parameter expansion, scrubbing masks |
 | `src/fmri_basics/qc.py` | framewise displacement, pattern change, DVARS, temporal SNR, power spectra |
 | `src/fmri_basics/states.py` | neural states from boundary vectors (GSBS style): labels, edges, mean patterns, boundary strengths |
+| `src/fmri_basics/nulls.py` | nulls within runs, each stating what it keeps and destroys: circular shift, phase-randomised (shared or own phases), shuffled timepoints; boundary shift, state shuffle, random boundaries; null distributions |
 | `src/fmri_basics/surface.py` | maps on the inflated fsaverage surface (parcel maps through the Schaefer annotation files, voxel maps through `vol_to_surf`), and `parcel_painter` for many maps fast |
 | `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars, time-by-time matrices with states, segmentation summaries |
 | `src/fmri_basics/animate.py` | movies (surface over time, any figure), shown in notebooks or saved as MP4 and GIF |
 | `src/fmri_basics/interactive.py` | ipywidgets sliders and plotly figures (optional extra `interactive`) |
-| `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP |
+| `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP; the StudyForrest group average from its public Drive folder, averaged into parcels while it downloads |
 | `src/fmri_basics/_show.py` | `show(fn)`, which prints a function's code in a notebook |
 | `src/fmri_basics/_check.py` | input checks whose errors say what to do |
 | `tests/` | unit tests on synthetic data, no downloads |

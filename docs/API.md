@@ -19,13 +19,13 @@ Runs: moving between one concatenated array and a list of per-run arrays.
 
 `(n_runs, 2)` array of `[start, stop)` for runs of the given lengths, in order.
 
-Used in: none yet
+Used in: *Nulls*
 
 ### `runs.single_run(T: int) -> np.ndarray`
 
 `edges` for data that is one run of `T` timepoints.
 
-Used in: *Cleaning and quality checks*
+Used in: *Cleaning and quality checks*, *Nulls*
 
 ### `runs.check_edges(edges, T: int, data_shape=None) -> np.ndarray`
 
@@ -43,7 +43,7 @@ Used in: *Region data*, *Cleaning and quality checks*
 
 Concatenated `(n_features, T_total)` data -> list of per-run `(n_features, T_run)` views (no copies).
 
-Used in: *Region data*, *Cleaning and quality checks*
+Used in: *Region data*, *Cleaning and quality checks*, *Nulls*
 
 ### `runs.run_index(edges) -> np.ndarray`
 
@@ -55,7 +55,7 @@ Used in: *Region data*, *Cleaning and quality checks*
 
 True where timepoint indices `t` fall in the same run as `origin` (both broadcast, e.g. `t = origin + lag`); False where `t` is in another run or outside the data. Use it to drop lagged or shifted samples that would cross a run boundary.
 
-Used in: none yet
+Used in: *Nulls*
 
 ### `runs.zscore(data, edges=None, ddof: int = 0) -> np.ndarray`
 
@@ -63,13 +63,13 @@ Used in: none yet
 
 `ddof=0` divides by the population SD, as `scipy.stats.zscore` does. Rows that are NaN anywhere, or constant within a run, come back NaN for that run: there is nothing to scale. How and when to z-score is a choice with consequences of its own (per run or across runs, before or after averaging voxels); the timeseries notebook sets the options side by side.
 
-Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*
+Used in: *NIfTI files as numpy arrays*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Animations and interactive figures*, *Nulls*
 
 ### `runs.valid_rows(data) -> np.ndarray`
 
 `(n_features, T)` -> `(n_features,)` boolean, True for rows that are finite at every timepoint (the rows to keep for a correlation matrix).
 
-Used in: *Region data*
+Used in: *Region data*, *Nulls*
 
 ### `runs.select(data, edges, keep) -> tuple[np.ndarray, np.ndarray]`
 
@@ -297,7 +297,7 @@ Used in: *Cleaning and quality checks*
 
 `(T,)` 1 minus the correlation between the pattern at `t - 1` and at `t`, over the valid rows; NaN at the start of each run. Peaks where the whole pattern changes at once, as at event boundaries or with head motion.
 
-Used in: *Cleaning and quality checks*
+Used in: *Cleaning and quality checks*, *Nulls*
 
 ### `qc.dvars(data, edges=None) -> np.ndarray`
 
@@ -337,7 +337,7 @@ Used in: none yet
 
 `(n_states, 2)` array of `[start, stop)` per state, like run edges.
 
-Used in: none yet
+Used in: *Nulls*
 
 ### `states.patterns(data, bounds) -> np.ndarray`
 
@@ -350,6 +350,70 @@ Used in: none yet
 Boundary strength, `(T,)`: 1 minus the correlation between the mean patterns of the states before and after each boundary (0 where there is none), as GSBS defines it. NaN rows are left out of the correlation.
 
 Used in: none yet
+
+## `nulls`
+
+Nulls: copies of the data, or of a segmentation, in which one thing has been destroyed and the rest kept.
+
+### `nulls.circular_shift(data, edges=None, rng=None, min_shift: float = 0.1) -> np.ndarray`
+
+Every run rolled along time by its own random offset, the same offset for every row.
+
+Keeps: each row's values, its autocorrelation and spectrum (apart from one seam per run, where the end of the run now meets its start), the correlations between rows, and which run every timepoint belongs to. Destroys: the alignment in time between these data and anything they are compared with (a stimulus annotation, another region, another person).
+
+`min_shift` is the smallest offset as a fraction of the run (default 10%), so that a copy is never nearly the original; offsets are drawn uniformly between it and the run length minus it. Shifting the other series instead gives the same null for a correlation.
+
+Used in: *Nulls*
+
+### `nulls.phase_randomise(data, edges=None, rng=None, shared: bool = True) -> np.ndarray`
+
+Phase-randomised null: within every run, each row keeps its amplitude spectrum and gets new random Fourier phases.
+
+Keeps: each row's mean, variance, autocorrelation and spectrum, exactly and with no seam. With `shared=True` (the default) every row gets the same random phases (Prichard & Theiler, 1994), which also keeps the correlations and lagged correlations between rows. Destroys: any structure that is not captured by those, such as changes over time in how the rows relate to each other (states, boundaries, bursts) and the alignment with anything outside the data. The values become closer to Gaussian.
+
+`shared=False` draws phases for every row separately, which destroys the correlations between rows as well: a much easier null to beat, and only the right one when those correlations are themselves the question. NaN rows stay NaN.
+
+Used in: *Nulls*
+
+### `nulls.shuffle_timepoints(data, edges=None, rng=None) -> np.ndarray`
+
+The timepoints of every run put in a random order, the same order for every row.
+
+Keeps: each row's values and the correlations between rows at the same timepoint. Destroys: the order in time, including the autocorrelation. This is the right null only for observations that are exchangeable, such as trials in random order; for fMRI time series, in which every volume resembles its neighbours, it gives a null that is too narrow, and results that look stronger than they are. It is here to show that.
+
+Used in: *Nulls*
+
+### `nulls.shift_bounds(bounds, T: int | None = None, edges=None, rng=None) -> np.ndarray`
+
+The boundaries of every run moved together by one random offset, wrapping around the end of the run.
+
+Keeps: the number of boundaries in each run and the durations of the states between them, in their order, so any rhythm or clustering of the boundaries survives. The two states at the ends of the run are joined into one where the run wraps, and the state the wrap falls in is split in two. Destroys: the timing of the boundaries relative to anything else. A run of `n` timepoints has fewer than `n` distinct shifts, which limits the null in short runs. Offsets that would put a boundary on the first timepoint of the run are not drawn.
+
+Used in: *Nulls*
+
+### `nulls.shuffle_states(bounds, T: int | None = None, edges=None, rng=None, fix_first: bool = False, fix_last: bool = False) -> np.ndarray`
+
+The states of every run put in a random order, each keeping its duration, and the boundaries placed where the reordered states meet.
+
+Keeps: the number of boundaries in each run and the set of state durations, so the boundaries are never closer together, or further apart, than states really are. Destroys: the timing of the boundaries relative to anything else, and the order of the durations (a run whose states lengthen over time loses that).
+
+`fix_first` and `fix_last` keep the first or last state of every run where it is, which suits runs whose opening or closing stretch is special (a title sequence, a fade to black). With `fix_last=True` this is the shuffle of the intervals before the last boundary, in which the last boundary never moves.
+
+Used in: *Nulls*
+
+### `nulls.random_bounds(bounds, T: int | None = None, edges=None, rng=None) -> np.ndarray`
+
+The same number of boundaries in every run, at timepoints drawn uniformly at random.
+
+Keeps: the number of boundaries in each run, and nothing else. Destroys: their timing and the durations of the states, so two boundaries can fall on neighbouring timepoints, which a segmentation into states rarely produces. It is here to show what ignoring the durations does to a null.
+
+Used in: *Nulls*
+
+### `nulls.distribution(statistic, make_null, n: int = 1000, seed=0) -> np.ndarray`
+
+`statistic` computed on `n` nulls: `(n,)`, or `(n, ...)` when the statistic returns an array (one value per region, say). `make_null(rng)` returns one null copy, made with the generator it is given, so the whole distribution is reproducible from `seed`.
+
+Used in: *Nulls*
 
 ## `surface`
 
@@ -487,7 +551,7 @@ Used in: *Region data*, *Cleaning and quality checks*, *Maps on the cortical sur
 
 Correlation between the patterns at every pair of timepoints, `(T, T)`, drawn from `(n_features, T)` data, with a box along the diagonal for every state when `bounds` is given (a `(T,)` vector as GSBS returns it, or a list of boundary timepoints). Rows are z-scored first, so that the mean differences between features do not dominate; NaN rows are left out. Rewritten from `GSBS.plot_time_by_time_corr_mtx` in the statesegmentation fork. Returns `(ax, matrix)`.
 
-Used in: *Animations and interactive figures*
+Used in: *Animations and interactive figures*, *Nulls*
 
 ### `plotting.segmentation(data, bounds, strengths=None, tdists=None, tr: float | None = None, groups=None, group_colours=None, title=None)`
 
@@ -608,3 +672,29 @@ Used in: *Getting the data*
 Download one file of an OpenNeuro dataset to `data_dir()/openneuro/<dataset>/<path>`.
 
 Used in: *Getting the data*
+
+### `datasets.drive_url(file_id: str) -> str`
+
+Direct download URL of a publicly shared Google Drive file (no virus-scan page).
+
+Used in: none yet
+
+### `datasets.stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False)`
+
+Parcel means of a 4-D `.npy` array `(x, y, z, T)` read straight from `url`, without keeping the file: `(n_rois, T)`, plus the number of voxels averaged in each parcel.
+
+A C-ordered array stores each voxel's time series in one piece, so the file is read a block of voxels at a time and every block is added into its parcels. Voxels that are zero throughout (outside the data's mask) or not finite are left out. `labels` is the `(x, y, z)` atlas on the array's grid, 0 outside the parcels.
+
+Used in: none yet
+
+### `datasets.studyforrest_group(n_rois: int = 400, networks: int = 7, runs=(1, 2, 3, 5, 6, 7, 8), quiet: bool = False) -> dict`
+
+StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump, as parcel time series: `{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,)}`.
+
+The group average was made for the paper on anti-correlated neural states (Gözükara et al., eLife reviewed preprint RP109116), which describes it in full: denoised by Liu et al. (2019) with a 200 s high-pass, normalised to MNI space (3 mm), z-scored per voxel and run, hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as in the paper. It is shared in one public Drive folder (`STUDYFORREST_FOLDER`).
+
+Each run is a 1 GB voxel array; it is averaged into Schaefer parcels while it downloads (`stream_parcel_means`), so nothing large is written to disk. The parcel data are kept in `data_dir()/studyforrest_group/` and later calls read them from there. Runs are concatenated in order, with `edges` marking them; each parcel is the plain mean of its voxels, not z-scored again.
+
+`annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech` (1 while someone speaks); `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
+
+Used in: *Nulls*

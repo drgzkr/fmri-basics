@@ -13,6 +13,8 @@ Datasets here:
   served from the FCP-INDI bucket. Several stories with many listeners each.
 - ``openneuro_files`` / ``openneuro_get``: any file of any OpenNeuro dataset (raw BIDS), listed
   through the public S3 bucket. StudyForrest is ``ds000113``.
+- ``studyforrest_group``: StudyForrest averaged over 15 participants after hyperalignment, with
+  annotations of the film, from a public Google Drive folder; streamed into parcel averages.
 """
 from __future__ import annotations
 
@@ -134,3 +136,145 @@ def openneuro_get(dataset: str, path: str, quiet: bool = False) -> Path:
     """Download one file of an OpenNeuro dataset to ``data_dir()/openneuro/<dataset>/<path>``."""
     return download(openneuro_url(dataset, path),
                     data_dir() / "openneuro" / dataset / path, quiet=quiet)
+
+
+# StudyForrest group average, as shared with the paper on anti-correlated neural states
+# (Gözükara et al., eLife reviewed preprint RP109116): one public Google Drive folder.
+STUDYFORREST_TR = 2.0
+STUDYFORREST_RUNS = (1, 2, 3, 5, 6, 7, 8)   # run 4 fitted the hyperalignment, so it is left out
+STUDYFORREST_FOLDER = "https://drive.google.com/drive/folders/19jTSrqx_oRhePIdfASjliNDTiXSAn1ft"
+_SF_RUNS = {1: "16XWr-mU_nFb0sUVmvXT-ranbJWZOFJ7B", 2: "1HEFypaqFtBpGThcyjL8k-R5075eJ6Bls",
+            3: "1kj70lVyzxd4WbPC7qorCtqgqvVg9_rUB", 4: "1jZk3IN7xrfGNVmkjb17Zq923oZfnjuf_",
+            5: "1wDd7AhnY3O84ujhlLYVxTOM0rO1MMw0R", 6: "1rMyYgzZ9uA458OjIxrKrjNmNhJF7YkKO",
+            7: "1krNwiKM4CFTqubmuUNT0NjmZXGVvoOL4", 8: "1c5uNFB-h2XcEmK7EP9uQdjgbtLffax4h"}
+_SF_ANNOTATIONS = "1n4qkGFjGmkY9YZ2-7VKzZGaeQ2GKd03u"
+_SF_REFERENCE = "1Z49j4xcQ_ZQCCD2lTR9aknxYkGw4t50H"   # one hyperaligned run, read for its header only
+
+
+def drive_url(file_id: str) -> str:
+    """Direct download URL of a publicly shared Google Drive file (no virus-scan page)."""
+    return f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+
+
+def _first_bytes(url: str, n: int) -> bytes:
+    req = urllib.request.Request(url, headers={"Range": f"bytes=0-{n - 1}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read(n)
+
+
+def _read_exactly(stream, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = stream.read(n - len(buf))
+        if not chunk:
+            raise OSError(f"Download ended early ({len(buf)} of {n} bytes).")
+        buf += chunk
+    return bytes(buf)
+
+
+def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False):
+    """Parcel means of a 4-D ``.npy`` array ``(x, y, z, T)`` read straight from ``url``, without
+    keeping the file: ``(n_rois, T)``, plus the number of voxels averaged in each parcel.
+
+    A C-ordered array stores each voxel's time series in one piece, so the file is read a block
+    of voxels at a time and every block is added into its parcels. Voxels that are zero
+    throughout (outside the data's mask) or not finite are left out. ``labels`` is the
+    ``(x, y, z)`` atlas on the array's grid, 0 outside the parcels."""
+    import numpy as np
+    labels = np.asarray(labels).ravel()
+    with urllib.request.urlopen(url, timeout=300) as r:
+        version = np.lib.format.read_magic(r)
+        read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
+                       else np.lib.format.read_array_header_2_0)
+        shape, fortran, dtype = read_header(r)
+        if fortran or len(shape) != 4 or int(np.prod(shape[:3])) != labels.size:
+            raise ValueError(f"Expected a C-ordered (x, y, z, T) array on the atlas grid, got "
+                             f"shape {shape} (fortran order: {fortran}).")
+        T = shape[3]
+        sums, counts = np.zeros((n_rois, T)), np.zeros(n_rois, int)
+        block = max(1, (64 << 20) // (T * dtype.itemsize))
+        for start in range(0, labels.size, block):
+            stop = min(start + block, labels.size)
+            x = np.frombuffer(_read_exactly(r, (stop - start) * T * dtype.itemsize), dtype)
+            x = x.reshape(stop - start, T)
+            lab = labels[start:stop]
+            keep = (lab > 0) & np.isfinite(x).all(axis=1) & (x != 0).any(axis=1)
+            if keep.any():
+                lab, x = lab[keep], x[keep]
+                order = np.argsort(lab, kind="stable")
+                parcels, first = np.unique(lab[order], return_index=True)
+                sums[parcels - 1] += np.add.reduceat(x[order], first, axis=0)
+                counts[parcels - 1] += np.diff(np.r_[first, len(order)])
+            if not quiet:
+                print(f"\r  {stop / labels.size:4.0%}", end="")
+    if not quiet:
+        print()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        means = sums / counts[:, None]
+    means[counts == 0] = np.nan
+    return means, counts
+
+
+def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_RUNS,
+                       quiet: bool = False) -> dict:
+    """StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump,
+    as parcel time series: ``{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0,
+    'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,)}``.
+
+    The group average was made for the paper on anti-correlated neural states (Gözükara et al.,
+    eLife reviewed preprint RP109116), which describes it in full: denoised by Liu et al. (2019)
+    with a 200 s high-pass, normalised to MNI space (3 mm), z-scored per voxel and run,
+    hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as
+    in the paper. It is shared in one public Drive folder (``STUDYFORREST_FOLDER``).
+
+    Each run is a 1 GB voxel array; it is averaged into Schaefer parcels while it downloads
+    (``stream_parcel_means``), so nothing large is written to disk. The parcel data are kept in
+    ``data_dir()/studyforrest_group/`` and later calls read them from there. Runs are
+    concatenated in order, with ``edges`` marking them; each parcel is the plain mean of its
+    voxels, not z-scored again.
+
+    ``annotations`` holds the stimulus annotations used in that paper, concatenated over the same
+    runs: ``event`` (narrative event boundaries from independent raters, Ben-Yakov & Henson,
+    2018), ``shot`` (cuts), ``location2`` and ``location3`` (changes of location at two levels; these
+    three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; ``speech`` (1 while someone
+    speaks); ``mfcc`` (change in the sound from one volume to the next, Oetringer et al., 2024), ``normdiff`` (change in
+    the picture) and ``alexnet`` (change in the eight layers of AlexNet, ``(8, T)``). The paper
+    describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the
+    data before relying on it."""
+    import numpy as np
+    from . import atlas as _atlas
+    from .runs import edges_from_lengths
+    runs = tuple(int(r) for r in runs)
+    folder = data_dir() / "studyforrest_group"
+    folder.mkdir(parents=True, exist_ok=True)
+    schaefer, table = _atlas.fetch_schaefer(n_rois, networks)
+    labels = None
+    per_run, voxels = [], None
+    for run in runs:
+        cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
+        if not cached.exists():
+            if labels is None:
+                import io
+                import nibabel as nib
+                hdr = nib.Nifti1Header.from_fileobj(io.BytesIO(_first_bytes(drive_url(_SF_REFERENCE), 352)))
+                labels = _atlas.resample_labels(schaefer.data, schaefer.affine,
+                                                tuple(hdr.get_data_shape()[:3]), hdr.get_best_affine())
+            if not quiet:
+                print(f"run {run}: averaging into {n_rois} parcels while downloading (about 1 GB)")
+            means, counts = stream_parcel_means(drive_url(_SF_RUNS[run]), labels, n_rois, quiet=quiet)
+            part = cached.with_name(cached.name + ".part.npz")
+            np.savez_compressed(part, data=means.astype(np.float32), voxels=counts)
+            part.rename(cached)
+        with np.load(cached) as f:
+            per_run.append(f["data"].astype(float))
+            voxels = f["voxels"] if voxels is None else np.minimum(voxels, f["voxels"])
+    ann_path = download(drive_url(_SF_ANNOTATIONS), folder / "StudyForrest_annotations.npy", quiet=True)
+    raw = np.load(ann_path, allow_pickle=True).item()
+    annotations = {name: np.concatenate([np.asarray(raw[r][name], float) for r in runs], axis=-1)
+                   for name in raw[runs[0]]}
+    for name in ("event", "shot", "location2", "location3", "speech"):
+        annotations[name] = (annotations[name] != 0).astype(int)
+    return {"data": np.concatenate(per_run, axis=1),
+            "edges": edges_from_lengths([d.shape[1] for d in per_run]),
+            "runs": runs, "tr": STUDYFORREST_TR, "annotations": annotations,
+            "table": table, "voxels": voxels}

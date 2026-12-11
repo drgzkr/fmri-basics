@@ -97,7 +97,7 @@ if KEEP_ON_DRIVE:
 '''
 
 
-MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "surface", "plotting",
+MODULES = ("runs", "nifti", "atlas", "roi", "clean", "qc", "states", "nulls", "surface", "plotting",
            "animate", "interactive", "datasets")
 _CALL = re.compile(r"\b(" + "|".join(MODULES) + r")\.([A-Za-z]\w*)\s*\(")
 _FOLDED_MODULES = {"plotting", "datasets", "animate", "interactive"}
@@ -1991,6 +1991,415 @@ Movies saved by `animate.save` are ordinary files, and the static figures are ma
 ]
 
 
+NB14 = [
+    md(f"""
+# Nulls
+
+{badge("14_nulls")}
+
+Almost every result from naturalistic data is a comparison with chance, and in naturalistic data chance has to be built. A null is a copy of the data, or of a result, in which the one thing the claim is about has been destroyed and everything else has been kept. Which thing that is depends on the question and on the measure that answers it, so the same data can need a different null for every question we ask of them, and a null that suits one question can be useless for the next. In this notebook we build nulls from questions. We cover:
+
+- the recipe, from the claim and the measure to what the null has to destroy and what it has to keep
+- what each null keeps and destroys, side by side on the same data
+- a time course against the film, and two networks against each other, with circular shifts within runs, phase-randomised nulls, and why shuffling the timepoints is too easy to beat
+- a null that keeps the thing being tested
+- neural state boundaries against event boundaries, with the boundaries shifted, the states shuffled, and boundaries placed at random
+- a null for a narrower question, events beyond cuts
+- phase-randomised nulls for a segmentation into states
+- writing down what was nulled and why
+
+We use StudyForrest (Hanke et al., 2016), in which 15 people watched the film Forrest Gump in eight runs. The data are the group average prepared for Gözükara et al. (2026), which was denoised, normalised to MNI space, z-scored, hyperaligned and averaged over participants. Run 4 was used to fit the hyperalignment and is left out, which leaves seven runs and 3111 volumes of two seconds. They come with annotations of the film, among them the cuts (Häusler & Hanke, 2016) and the boundaries between narrative events marked by independent raters (Ben-Yakov & Henson, 2018).
+"""),
+    code(SETUP),
+    md("## Configuration"),
+    code('''
+import pandas as pd
+from fmri_basics import datasets, nulls, plotting, qc, runs, states
+
+sf = datasets.studyforrest_group(n_rois=400, networks=7)
+TR, edges, table, ann = sf["tr"], sf["edges"], sf["table"], sf["annotations"]
+X = runs.zscore(sf["data"], edges)        # (400, T), every parcel z-scored within each run
+nets = table["network"].to_numpy()
+T = X.shape[1]
+
+print(X.shape, "in", len(edges), "runs of", (edges[:, 1] - edges[:, 0]).tolist(), "volumes")
+print("parcels without data:", table.loc[~runs.valid_rows(X), "name"].tolist())
+'''),
+    md("""
+The first time, this streams each run (about 1 GB of voxels) from the public folder the data are shared in and averages it into the 400 Schaefer parcels as it arrives, which takes ten minutes or so; only the parcel averages are kept on disk, and later runs of the notebook read them in seconds. Two parcels at the edge of the brain have no voxels in the data and stay NaN.
+
+Before we use the annotations we check their timing. The paper describes them as delayed by 4.5 s for the haemodynamic response, and if that is true, the pattern in the visual network should change most at the volume a cut is marked on. We correlate the cuts with the pattern change of the visual network (1 minus the correlation between neighbouring volumes, from *Cleaning and quality checks*) at a range of lags, without letting any lag cross from one run into the next.
+"""),
+    code('''
+change = qc.pattern_change(X[nets == "Vis"], edges)
+cuts = ann["shot"].astype(float)
+lags = np.arange(-4, 6)
+r_lag = []
+for lag in lags:
+    t = np.arange(T)
+    ok = runs.within_run(t - lag, t, edges) & np.isfinite(change)
+    r_lag.append(np.corrcoef(change[ok], cuts[(t - lag)[ok]])[0, 1])
+
+fig, ax = plt.subplots(figsize=(6, 3))
+ax.bar(lags * TR, r_lag, width=1.5, color="0.4")
+ax.set(xlabel="pattern change this many seconds after the marked cut", ylabel="r")
+plt.show()
+'''),
+    md("""
+The peak is at 0 and 2 s, so the delay is already in the annotations, and we use them as they are.
+
+## Start from the question
+
+A null answers one question, what the measure would look like if the claim were false and everything else about the data were as it is. Building one therefore starts from the claim and the measure, not from a list of methods. We write down:
+
+- the claim, in one sentence (the default network's state boundaries fall at narrative event boundaries)
+- the measure that carries it (the share of event boundaries with a neural boundary within one volume)
+- everything other than the claim that moves the measure (how many neural boundaries there are, how long the states last, how slowly the signal changes, where the runs start and stop)
+- the null, which destroys the claim and keeps the rest of that list.
+
+The third line is where nulls go wrong. Whatever the null destroys beyond the claim becomes part of what the test detects, so a null that keeps too little is easy to beat and finds effects that are not there, and a null that keeps too much (the claim itself, at worst) can find nothing. Neither mistake shows in the p-value. The only protection is to say, next to every result, what was destroyed, what was kept, and why that matches the question.
+
+## What each null keeps and destroys
+
+The `nulls` module has three nulls for time series and three for boundaries. The figure shows the time-series nulls on the first 150 volumes of the film, for the mean of the visual network; the boundary nulls are shown once we have boundaries, further down.
+"""),
+    code('''
+vis = X[nets == "Vis"].mean(axis=0)
+first = runs.edges_from_lengths([150])
+piece = vis[:150]
+rng = np.random.default_rng(0)
+series = {
+    "data": piece,
+    "circular shift": nulls.circular_shift(piece, first, rng),
+    "phase-randomised": nulls.phase_randomise(piece, first, rng),
+    "shuffled timepoints": nulls.shuffle_timepoints(piece, first, rng),
+}
+
+fig, axes = plt.subplots(4, 1, figsize=(10, 6), sharex=True, sharey=True)
+for ax, (name, y) in zip(axes, series.items()):
+    ax.plot(np.arange(150) * TR, y, color="0.2", lw=1)
+    ax.set_ylabel(name, rotation=0, ha="right", va="center")
+    ax.set_yticks([])
+axes[-1].set_xlabel("time (s)")
+fig.suptitle("visual network, first 150 volumes")
+plt.show()
+'''),
+    md("""
+The circular shift is the same series, started somewhere else and wrapped around, with one seam where the end meets the start. The phase-randomised copy is a new series with the same spectrum, so it rises and falls as slowly as the data, but its peaks fall at other times. Shuffling the timepoints keeps the values and loses their order, and the result changes far faster than any brain signal.
+
+The table lists what each null keeps and destroys. 'Spectrum' here stands for everything that follows from it, autocorrelation and the slowness of the signal included.
+"""),
+    code('''
+kept = pd.DataFrame([
+    ("circular_shift", "time series", "values, spectrum (but one seam per run), correlations between rows, runs",
+     "alignment with anything outside these data"),
+    ("phase_randomise (shared)", "time series", "mean, variance, spectrum, correlations between rows, runs",
+     "alignment with anything outside; changes over time in how rows relate (states); non-Gaussian values"),
+    ("phase_randomise (independent)", "time series", "each row's mean, variance and spectrum, runs",
+     "all of the above, and the correlations between rows"),
+    ("shuffle_timepoints", "time series", "values, correlations between rows at the same timepoint",
+     "order in time, and so the autocorrelation"),
+    ("shift_bounds", "boundaries", "number per run, state durations in their order",
+     "timing relative to anything outside (one state is split, two are joined)"),
+    ("shuffle_states", "boundaries", "number per run, state durations",
+     "timing relative to anything outside, the order of the durations"),
+    ("random_bounds", "boundaries", "number per run", "timing, and the state durations"),
+], columns=["null", "for", "keeps", "destroys"])
+kept.style.hide(axis="index").set_properties(**{"text-align": "left"})
+'''),
+    md("""
+## A time course and the film
+
+The first question is whether activity in the visual network follows how much the picture changes from one moment to the next. The measure is the correlation between the mean of the visual network and the picture-change annotation (`normdiff`), over all seven runs.
+
+What has to be destroyed is the alignment between the brain and the film, since that is the claim. What has to be kept is everything else that sets how large a correlation can be by chance. The main thing is autocorrelation, since two slow series have fewer independent samples than volumes, so they correlate by chance more than two fast ones (see *What filtering does to a result*). The runs need keeping too, because each run starts afresh.
+
+A circular shift of the annotation within each run does this. The brain data stay as they are, the annotation keeps its own autocorrelation apart from one seam per run, and only their alignment is lost. Shifting the brain data instead gives the same null for a correlation; shifting the annotation leaves the brain untouched, so one set of shifted annotations can serve every parcel. We compare it with the other two time-series nulls.
+"""),
+    code('''
+N_NULL = 1000
+picture = ann["normdiff"]
+
+def r_vis(stimulus):
+    return np.corrcoef(vis, stimulus)[0, 1]
+
+observed = r_vis(picture)
+dists = {
+    "shuffled timepoints": nulls.distribution(r_vis, lambda g: nulls.shuffle_timepoints(picture, edges, g), N_NULL),
+    "circular shift": nulls.distribution(r_vis, lambda g: nulls.circular_shift(picture, edges, g), N_NULL),
+    "phase-randomised": nulls.distribution(r_vis, lambda g: nulls.phase_randomise(picture, edges, g), N_NULL),
+}
+
+def p_upper(obs, null):
+    """Share of null copies at least as large as the observation, counting the observation itself."""
+    return (np.sum(null >= obs - 1e-12) + 1) / (len(null) + 1)   # 1e-12: ties up to rounding count
+
+def null_panels(dists, observed, xlabel, title, colours=("0.6", "C0", "C3", "C2")):
+    fig, ax = plt.subplots(figsize=(8, 3.2))
+    for (name, d), c in zip(dists.items(), colours):
+        label = f"{name} (95th: {np.percentile(d, 95):.3f})"
+        if np.ptp(d) < 1e-9:          # every copy gives the same value: draw it as a line
+            ax.axvline(d[0], color=c, lw=4, alpha=0.6, label=label)
+        else:
+            ax.hist(d, bins=40, histtype="step", lw=1.6, color=c, label=label)
+    ax.axvline(observed, color="k", lw=2, label=f"observed: {observed:.3f}")
+    ax.set(xlabel=xlabel, ylabel="null copies", title=title)
+    ax.legend(fontsize=8, frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
+    plt.show()
+
+null_panels(dists, observed, "r", "visual network and picture change")
+print(f"lag-one autocorrelation: picture change {np.corrcoef(picture[1:], picture[:-1])[0, 1]:.2f}, "
+      f"visual network {np.corrcoef(vis[1:], vis[:-1])[0, 1]:.2f}")
+'''),
+    md("""
+The visual network follows the picture far beyond all three nulls. The nulls also agree with each other here, which is worth understanding rather than taking as a licence to shuffle. The range of chance correlations depends on the autocorrelation of both series together, and the picture-change annotation has little (its lag-one autocorrelation is 0.12), so destroying it costs little. The p-value here is the smallest that 1000 copies can give; how to compute and correct p-values is the subject of *p-values and corrections*.
+
+## Two networks against each other
+
+The next question has two slow series, and asks whether the default network and the dorsal attention network are coupled while people watch the film. At rest they tend to be anti-correlated (Fox et al., 2005). The measure is the correlation between the two network means.
+
+The claim is the coupling, so the null has to destroy the alignment between the two series and keep everything else, which again means the autocorrelation of each and the runs. Three nulls do that in different ways. One shifts one network circularly within runs, one replaces each network with a phase-randomised copy that has its own phases, and one, for contrast, shuffles the timepoints. A phase-randomised copy with phases shared between the two keeps their correlation, as its docstring says, so we add it as well to see what a null that keeps the claim looks like.
+"""),
+    code('''
+pair = runs.zscore(np.vstack([X[nets == "Default"].mean(axis=0), X[nets == "DorsAttn"].mean(axis=0)]), edges)
+
+def r_pair(p):
+    return np.corrcoef(p[0], p[1])[0, 1]
+
+observed = r_pair(pair)
+dists = {
+    "shuffled timepoints": nulls.distribution(
+        r_pair, lambda g: np.vstack([pair[0], nulls.shuffle_timepoints(pair[1], edges, g)]), N_NULL),
+    "circular shift of one": nulls.distribution(
+        r_pair, lambda g: np.vstack([pair[0], nulls.circular_shift(pair[1], edges, g)]), N_NULL),
+    "phase-randomised, own phases": nulls.distribution(
+        r_pair, lambda g: nulls.phase_randomise(pair, edges, g, shared=False), N_NULL),
+    "phase-randomised, shared phases": nulls.distribution(
+        r_pair, lambda g: nulls.phase_randomise(pair, edges, g, shared=True), N_NULL),
+}
+null_panels(dists, observed, "r", "default and dorsal attention networks")
+for name, d in dists.items():
+    print(f"{name:32s} two-sided p = {p_upper(abs(observed), np.abs(d)):.3f}")
+'''),
+    md("""
+The two networks are weakly positively correlated during the film, not anti-correlated. With slow series on both sides the nulls now disagree. Shuffling the timepoints gives a range of chance correlations about half as wide as the circular shift and the phase-randomised copies with their own phases, which agree with each other. Here the observed value is beyond both, but a correlation between the two widths would be called significant by the shuffle and not by the others, and with many pairs of regions the shuffle would find coupling everywhere.
+
+The shared phases give the observed value every time. Their null keeps every correlation between the two series, so there is no coupling left to destroy; it is the right null for a different question, which comes below. Nothing in the code warns about this, which is why the justification has to be written by hand.
+
+The group average also shapes what the coupling means. Averaging over 15 people keeps what their brains share, which is mostly the response to the film, so this is coupling between two networks' responses to the film, and a question about coupling within each person would need the individual data and a null across people.
+
+## Boundaries and events
+
+Now the question from the recipe, whether the default network's state boundaries fall at the boundaries between narrative events. We fit GSBS within each run, so that no state crosses from one run into the next, on the parcels of the default network, and the visual network for comparison. The settings (`kmax` a quarter of each run) are discussed in the GSBS notebook later in the series.
+"""),
+    code('''
+try:
+    from statesegmentation import fast_GSBS
+except ImportError:
+    %pip install -q "statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git"
+    from statesegmentation import fast_GSBS
+
+def gsbs_bounds(data, edges):
+    """GSBS within every run: one (T,) boolean vector of boundaries for the whole recording."""
+    out = []
+    for run in runs.split(data, edges):
+        g = fast_GSBS(kmax=run.shape[1] // 4, x=run.T)
+        g.fit(showProgressBar=False)
+        out.append(g.bounds > 0)
+    return np.concatenate(out)
+
+bounds = {net: gsbs_bounds(X[nets == net], edges) for net in ("Default", "Vis")}
+for net, b in bounds.items():
+    lengths = np.diff(states.edges(b), axis=1).ravel()
+    print(f"{net}: {b.sum()} boundaries, median state {np.median(lengths) * TR:.0f} s")
+'''),
+    md("""
+The boundary nulls, on the default network's boundaries in run 1. Each row is one copy, with a tick at every boundary.
+"""),
+    code('''
+b1 = bounds["Default"][edges[0, 0]:edges[0, 1]]
+e1 = runs.single_run(len(b1))
+rng = np.random.default_rng(0)
+copies_b = {"data": b1,
+            "shift_bounds": nulls.shift_bounds(b1, edges=e1, rng=rng),
+            "shuffle_states": nulls.shuffle_states(b1, edges=e1, rng=rng),
+            "random_bounds": nulls.random_bounds(b1, edges=e1, rng=rng)}
+fig, ax = plt.subplots(figsize=(12, 2.6))
+for i, (name, b) in enumerate(copies_b.items()):
+    ax.eventplot(np.flatnonzero(b) * TR, lineoffsets=-i, linelengths=0.7, colors="0.2" if i == 0 else "C0")
+ax.set_yticks(-np.arange(len(copies_b)), list(copies_b))
+ax.set_xlabel("time in run 1 (s)")
+plt.show()
+'''),
+    md("""
+The measure is the share of event boundaries that have a neural boundary within one volume. Defining overlap between two sets of boundaries has several reasonable versions, which *Boundary alignment* compares; this one is simple and enough here.
+
+The claim concerns the timing of the neural boundaries relative to the film, so that is what the null destroys. Two other things move the measure. The more neural boundaries there are, the more event boundaries have one nearby by chance, so the number of boundaries in each run has to be kept. And boundaries spread evenly through a run sit near more of the run than boundaries in clumps, so the durations of the states have to be kept as well. We shuffle the neural boundaries and keep the events, which are a fixed property of the film. Four nulls of the neural boundaries keep different amounts:
+
+- `random_bounds`, the same number of boundaries in each run, anywhere
+- `shift_bounds`, all boundaries of a run moved together and wrapped around, which keeps the durations in their order
+- `shuffle_states`, the states of each run in a random order, which keeps the durations but not their order
+- `shuffle_states` with `fix_last=True`, which also keeps the last state of each run in place.
+"""),
+    code('''
+def hits(neural, reference, tolerance=1):
+    """Share of reference boundaries with a neural boundary within `tolerance` volumes."""
+    near = np.convolve(neural.astype(float), np.ones(2 * tolerance + 1), mode="same") > 0
+    return near[reference.astype(bool)].mean()
+
+events = ann["event"].astype(bool)
+cuts = ann["shot"].astype(bool)
+events[edges[:, 0]] = cuts[edges[:, 0]] = False      # the start of a run is not a boundary
+
+BOUNDARY_NULLS = {
+    "random_bounds": lambda b, g: nulls.random_bounds(b, edges=edges, rng=g),
+    "shift_bounds": lambda b, g: nulls.shift_bounds(b, edges=edges, rng=g),
+    "shuffle_states": lambda b, g: nulls.shuffle_states(b, edges=edges, rng=g),
+    "shuffle_states, fix_last": lambda b, g: nulls.shuffle_states(b, edges=edges, rng=g, fix_last=True),
+}
+
+rows = []
+fig, axes = plt.subplots(2, 2, figsize=(13, 6), sharey=True)
+for i, net in enumerate(("Default", "Vis")):
+    for j, (ref_name, ref) in enumerate((("events", events), ("cuts", cuts))):
+        ax = axes[i, j]
+        observed = hits(bounds[net], ref)
+        for (name, make), c in zip(BOUNDARY_NULLS.items(), ("0.6", "C0", "C3", "C2")):
+            d = nulls.distribution(lambda b: hits(b, ref), lambda g: make(bounds[net], g), N_NULL)
+            ax.hist(d, bins=30, histtype="step", lw=1.6, color=c, label=name)
+            rows.append((net, ref_name, name, observed, d.mean(), np.percentile(d, 95), p_upper(observed, d)))
+        ax.axvline(observed, color="k", lw=2)
+        ax.set(title=f"{net} boundaries at {ref_name}", xlabel="share with a neural boundary within 1 volume")
+axes[0, 1].legend(fontsize=8, frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
+fig.tight_layout()
+plt.show()
+
+overlap = pd.DataFrame(rows, columns=["network", "reference", "null", "observed", "null mean", "null 95th", "p"])
+overlap.round(3)
+'''),
+    md("""
+The default network's boundaries fall at event boundaries far more often than any null predicts, and at cuts no more often than chance. The visual network's boundaries fall at both.
+
+The nulls differ in a way the recipe predicts. Boundaries placed at random clump together more than real states allow, so they cover less of the run and the null comes out lower, which makes it easier to beat. In the visual network, whose states are short and regular, the difference is about five percentage points, as large as the null's own spread. A test that keeps only the number of boundaries would credit the visual network with some alignment that comes from the regular spacing of its states, and for the default network at cuts it gives p = 0.13 where the other nulls give about 0.5.
+
+The three nulls that keep the durations agree here. They would part ways in other data. `shift_bounds` keeps the order of the durations, which is needed when states lengthen or shorten over a run, but a run of `n` volumes has fewer than `n` distinct shifts, which limits it in short runs. `shuffle_states` gives many more distinct copies and loses the order. Fixing the last state suits runs whose final stretch is special, such as a closing fade.
+
+We kept the events and shuffled the neural boundaries. Shuffling the events instead, with the same nulls, asks the same question; it is the better choice when many regions are tested against one annotation, because one set of shuffled annotations then serves every region, which is what corrections across regions in *p-values and corrections* need.
+
+## A narrower question: events beyond cuts
+
+Most event boundaries fall on a cut, since a film often cuts when the story moves on. The nulls above destroy the alignment with events and with cuts together, so a significant result could in principle come from the cuts alone. For the default network the cuts on their own show nothing, but the question deserves its own null, which asks whether the default network's boundaries prefer the cuts that start a new event over other cuts.
+
+The measure is the share of event boundaries on a cut that have a neural boundary nearby. What has to be destroyed is which cuts are event boundaries; what has to be kept is the neural boundaries as they are and the fact that every reference point is a cut. So the null shuffles the annotation, not the brain, and picks in each run the same number of cuts at random from all its cuts.
+"""),
+    code('''
+near_cut = np.convolve(cuts.astype(float), np.ones(3), mode="same") > 0
+event_cuts = events & near_cut
+print(f"{event_cuts.sum()} of {events.sum()} event boundaries fall on or next to a cut")
+
+def random_cuts(g):
+    out = np.zeros(T, bool)
+    for a, b in edges:
+        k = int(event_cuts[a:b].sum())
+        out[a + g.choice(np.flatnonzero(cuts[a:b]), size=k, replace=False)] = True
+    return out
+
+observed = hits(bounds["Default"], event_cuts)
+d = nulls.distribution(lambda ref: hits(bounds["Default"], ref), random_cuts, N_NULL)
+null_panels({"the same number of random cuts": d}, observed,
+            "share with a neural boundary within 1 volume", "default network boundaries at cuts that start an event",
+            colours=("C0",))
+print(f"p = {p_upper(observed, d):.4f}")
+'''),
+    md("""
+The default network's boundaries prefer the cuts that start a new event. The same data and the same measure gave a different answer to each question, because each question destroyed a different thing.
+
+## States beyond the spectrum
+
+The last question is about the segmentation itself. GSBS always finds some states, since slow signals produce patterns that stay similar for a while. Is the state structure of the default network more than what its slow fluctuations and the correlations between its parcels would produce on their own? The measure is how well the states fit, the highest t-distance (the difference between the correlations within and between states that GSBS maximises) for up to 60 states, in run 1.
+
+The claim is about changes over time in the pattern across parcels, so the null has to destroy those and keep the spectrum of every parcel and the correlations between parcels. Phase-randomised nulls with shared phases do exactly that. A phase-randomised null gives every parcel new random Fourier phases while keeping its amplitude spectrum, and sharing the phases across parcels keeps their correlations, so what remains is a stationary signal with the data's spectrum and correlation structure (Prichard & Theiler, 1994). Giving every parcel its own phases would also destroy the correlations between parcels, which leaves no stable patterns for states to form from and makes the test much easier to pass. The time-by-time matrices show the difference.
+"""),
+    code('''
+run1 = runs.split(X[nets == "Default"], edges)[0]
+rng = np.random.default_rng(1)
+copies = {
+    "data": run1,
+    "phase-randomised, shared phases": nulls.phase_randomise(run1, rng=rng, shared=True),
+    "phase-randomised, own phases": nulls.phase_randomise(run1, rng=rng, shared=False),
+}
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
+for ax, (name, y) in zip(axes, copies.items()):
+    plotting.time_by_time(y, ax=ax, tr=TR, title=name, colorbar=False)
+fig.tight_layout()
+plt.show()
+'''),
+    md("""
+The shared phases keep the blocks of similar patterns along the diagonal, now at other times, while the copy with its own phases has almost none. To compare the fit, GSBS has to be run again on every copy with the same settings as on the data, since the null has to go through the whole pipeline that produced the measure. That makes each copy cost a GSBS fit, so we use 20 of each, which can only show whether the data lie beyond all of them; a result to report needs many more, run overnight or on a cluster.
+"""),
+    code('''
+N_PHASE = 20
+KMAX = 60
+
+def best_fit(data):
+    g = fast_GSBS(kmax=KMAX, x=data.T)
+    g.fit(showProgressBar=False)
+    return np.nanmax(g.tdists)
+
+observed = best_fit(run1)
+dists = {
+    "shared phases": nulls.distribution(best_fit, lambda g: nulls.phase_randomise(run1, rng=g, shared=True), N_PHASE),
+    "own phases": nulls.distribution(best_fit, lambda g: nulls.phase_randomise(run1, rng=g, shared=False), N_PHASE),
+}
+null_panels(dists, observed, f"highest t-distance up to {KMAX} states", "default network, run 1",
+            colours=("C2", "0.6"))
+for name, d in dists.items():
+    print(f"{name}: {np.sum(d >= observed)} of {N_PHASE} copies fit as well as the data")
+'''),
+    md("""
+With shared phases, one copy in 20 fits as well as the data and most of the others come close, so much of the structure GSBS finds would be there in a stationary signal with the same spectrum and correlations, and 20 copies cannot tell whether the rest is more than chance. Against copies with their own phases the data fit far better than any copy, and reporting that comparison would overstate the case.
+
+Two more points about building nulls apply here. A phase-randomised null keeps the spectrum of the data as they are, after every filter, so it needs no further filtering; a null built from scratch, such as white noise, has to go through the same filters as the data (see *What filtering does to a result*). And phase randomisation works within each run, since a run's spectrum is its own.
+
+## Choosing a null, and writing it down
+
+The table collects the questions of this notebook with their nulls. The last two columns are the part that belongs in a methods section next to every result.
+"""),
+    code('''
+summary = pd.DataFrame([
+    ("does the visual network follow picture change?", "r with the annotation",
+     "circular shift of the annotation within runs",
+     "alignment of brain and film", "both autocorrelations, runs, the brain data untouched"),
+    ("are two networks coupled?", "r between their means",
+     "circular shift of one, or phase-randomised with own phases",
+     "alignment of the two series", "each series' autocorrelation, runs"),
+    ("do neural boundaries fall at events?", "share of events with a neural boundary nearby",
+     "shift_bounds or shuffle_states of the neural boundaries",
+     "timing of the neural boundaries", "number of boundaries per run, state durations, the events"),
+    ("do they prefer event cuts over other cuts?", "share of event cuts with a neural boundary nearby",
+     "the same number of random cuts per run",
+     "which cuts start events", "neural boundaries, that every reference point is a cut"),
+    ("is there state structure beyond the spectrum?", "highest t-distance, GSBS refitted",
+     "phase-randomised, shared phases",
+     "changes over time in the pattern", "every parcel's spectrum, correlations between parcels"),
+], columns=["question", "measure", "null", "destroys", "keeps"])
+summary.style.hide(axis="index").set_properties(**{"text-align": "left"})
+'''),
+    md("""
+Some habits that follow:
+
+- write the claim and the measure first, then list what else moves the measure, and choose the null from that list
+- prefer the null that keeps the most while still destroying the claim, and when two are defensible, run both and report both
+- let the null go through everything the data went through, the filters, the z-scoring and the model fit
+- keep every null within runs, so that nothing moves from one run into another
+- report the null with the result, what it destroyed, what it kept, why, and how many copies were made
+- be wary of a null that is easy to beat, since an effect that survives only the weakest null is an effect of what that null destroyed.
+
+How to turn a null distribution into a p-value, with the +1 that keeps it from being zero, and how to correct across many regions, comes next in *p-values and corrections*.
+"""),
+]
+
+
 NOTEBOOKS.update({
     "00_getting_the_data": NB00,
     "01_nifti_as_numpy": NB01,
@@ -1999,6 +2408,7 @@ NOTEBOOKS.update({
     "04_cleaning_and_qc": NB04,
     "05_surface_maps": NB05,
     "06b_animations_and_interactive": NB06B,
+    "14_nulls": NB14,
 })
 
 if __name__ == "__main__":

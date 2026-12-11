@@ -260,3 +260,37 @@ def test_segmentation_figures():
     tdists = np.r_[0, 0, np.linspace(1, 3, 5), np.linspace(3, 1, 5)]
     fig = plotting.segmentation(data, b, tdists=tdists, tr=2.0)
     assert len(fig.axes) >= 4
+
+
+def test_nulls_keep_what_they_say():
+    from fmri_basics import nulls
+    rng = np.random.default_rng(0)
+    edges = runs.edges_from_lengths([50, 70])
+    x = np.cumsum(rng.standard_normal((3, 120)), axis=1)
+    x[1] = np.nan
+    # circular shift and shuffle keep each run's values; phase randomisation keeps its spectrum
+    for f in (nulls.circular_shift, nulls.shuffle_timepoints):
+        y = f(x, edges, rng)
+        for a, b in edges:
+            assert np.allclose(np.sort(y[[0, 2], a:b]), np.sort(x[[0, 2], a:b]))
+    y = nulls.phase_randomise(x, edges, rng)
+    assert np.isnan(y[1]).all()
+    for a, b in edges:
+        assert np.allclose(np.abs(np.fft.rfft(y[[0, 2], a:b])), np.abs(np.fft.rfft(x[[0, 2], a:b])))
+    # shared phases keep the correlation between rows exactly, separate phases do not
+    for a, b in edges:
+        ys = nulls.phase_randomise(x[[0, 2], a:b], rng=rng)
+        assert np.isclose(np.corrcoef(ys)[0, 1], np.corrcoef(x[[0, 2], a:b])[0, 1])
+    # boundary nulls keep the count per run and never mark a run start
+    b = np.zeros(120, bool)
+    b[[10, 25, 33, 60, 80, 95, 110]] = True
+    durations = lambda v: sorted(np.diff(np.r_[0, np.flatnonzero(v[:50]), 50]))
+    for _ in range(100):
+        for f in (nulls.shift_bounds, nulls.shuffle_states, nulls.random_bounds):
+            nb = f(b, edges=edges, rng=rng)
+            assert nb[:50].sum() == 3 and nb[50:].sum() == 4 and not nb[0] and not nb[50]
+        assert durations(nulls.shuffle_states(b, edges=edges, rng=rng)) == durations(b)
+        assert nulls.shuffle_states(b, edges=edges, rng=rng, fix_last=True)[[33, 110]].all()
+    assert nulls.shift_bounds([10, 25, 33, 60, 80, 95, 110], edges=edges, rng=rng).sum() == 7
+    d = nulls.distribution(lambda v: v.sum(), lambda g: nulls.random_bounds(b, edges=edges, rng=g), n=5)
+    assert d.shape == (5,) and (d == 7).all()
