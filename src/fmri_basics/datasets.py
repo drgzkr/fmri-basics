@@ -172,9 +172,11 @@ def _read_exactly(stream, n: int) -> bytes:
     return bytes(buf)
 
 
-def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False):
+def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False, keep=None):
     """Parcel means of a 4-D ``.npy`` array ``(x, y, z, T)`` read straight from ``url``, without
-    keeping the file: ``(n_rois, T)``, plus the number of voxels averaged in each parcel.
+    keeping the file: ``(n_rois, T)``, the number of voxels averaged in each parcel, and, for every
+    boolean ``(x, y, z)`` mask in the dict ``keep``, the time series of its voxels with data,
+    ``{name: (n_voxels, T)}``.
 
     A C-ordered array stores each voxel's time series in one piece, so the file is read a block
     of voxels at a time and every block is added into its parcels. Voxels that are zero
@@ -182,6 +184,8 @@ def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False):
     ``(x, y, z)`` atlas on the array's grid, 0 outside the parcels."""
     import numpy as np
     labels = np.asarray(labels).ravel()
+    keep = {k: np.asarray(m, bool).ravel() for k, m in (keep or {}).items()}
+    kept = {k: [] for k in keep}
     with urllib.request.urlopen(url, timeout=300) as r:
         version = np.lib.format.read_magic(r)
         read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
@@ -197,13 +201,18 @@ def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False):
             stop = min(start + block, labels.size)
             x = np.frombuffer(_read_exactly(r, (stop - start) * T * dtype.itemsize), dtype)
             x = x.reshape(stop - start, T)
+            has_data = np.isfinite(x).all(axis=1) & (x != 0).any(axis=1)
+            for k, m in keep.items():
+                sel = m[start:stop] & has_data
+                if sel.any():
+                    kept[k].append(x[sel].astype(np.float32))
             lab = labels[start:stop]
-            keep = (lab > 0) & np.isfinite(x).all(axis=1) & (x != 0).any(axis=1)
-            if keep.any():
-                lab, x = lab[keep], x[keep]
+            use = (lab > 0) & has_data
+            if use.any():
+                lab, xs = lab[use], x[use]
                 order = np.argsort(lab, kind="stable")
                 parcels, first = np.unique(lab[order], return_index=True)
-                sums[parcels - 1] += np.add.reduceat(x[order], first, axis=0)
+                sums[parcels - 1] += np.add.reduceat(xs[order], first, axis=0)
                 counts[parcels - 1] += np.diff(np.r_[first, len(order)])
             if not quiet:
                 print(f"\r  {stop / labels.size:4.0%}", end="")
@@ -212,14 +221,41 @@ def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False):
     with np.errstate(invalid="ignore", divide="ignore"):
         means = sums / counts[:, None]
     means[counts == 0] = np.nan
-    return means, counts
+    kept = {k: (np.concatenate(v) if v else np.zeros((0, T), np.float32)) for k, v in kept.items()}
+    return means, counts, kept
+
+
+# Regions of interest kept as voxels by ``studyforrest_group``: spheres around approximate MNI
+# coordinates (left hemisphere), from early sensory to association cortex.
+STUDYFORREST_ROIS = {
+    "early visual": (-10, -88, 4),
+    "auditory": (-46, -22, 8),
+    "motor": (-38, -24, 56),
+    "anterior insula": (-34, 18, 2),
+    "angular gyrus": (-46, -64, 32),
+    "precuneus": (-6, -58, 40),
+    "lateral prefrontal": (-44, 30, 28),
+    "medial prefrontal": (-6, 52, 10),
+}
+ROI_RADIUS_MM = 9.0
+
+
+def sphere_masks(centres: dict, shape, affine, radius_mm: float = ROI_RADIUS_MM) -> dict:
+    """``{name: (x, y, z) bool}``: the voxels of a grid within ``radius_mm`` of each centre,
+    given in millimetres (MNI coordinates for an MNI grid)."""
+    import numpy as np
+    ijk = np.indices(tuple(shape)[:3]).reshape(3, -1)
+    xyz = (np.asarray(affine)[:3, :3] @ ijk + np.asarray(affine)[:3, 3:4]).T
+    return {name: (np.linalg.norm(xyz - np.asarray(c, float), axis=1) <= radius_mm).reshape(tuple(shape)[:3])
+            for name, c in centres.items()}
 
 
 def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_RUNS,
-                       quiet: bool = False) -> dict:
-    """StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump,
-    as parcel time series: ``{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0,
-    'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,)}``.
+                       rois=STUDYFORREST_ROIS, quiet: bool = False) -> dict:
+    """StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump:
+    ``{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or
+    (k, T)}, 'table': parcel table, 'voxels': (n_rois,), 'rois': {name: (n_voxels, T)},
+    'roi_centres': {name: (x, y, z)}}``.
 
     The group average was made for the paper on anti-correlated neural states (Gözükara et al.,
     eLife reviewed preprint RP109116), which describes it in full: denoised by Liu et al. (2019)
@@ -227,54 +263,76 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
     hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as
     in the paper. It is shared in one public Drive folder (``STUDYFORREST_FOLDER``).
 
-    Each run is a 1 GB voxel array; it is averaged into Schaefer parcels while it downloads
-    (``stream_parcel_means``), so nothing large is written to disk. The parcel data are kept in
-    ``data_dir()/studyforrest_group/`` and later calls read them from there. Runs are
-    concatenated in order, with ``edges`` marking them; each parcel is the plain mean of its
-    voxels, not z-scored again.
+    Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it downloads
+    (``stream_parcel_means``), and the voxels of every region in ``rois`` (spheres of radius
+    ``ROI_RADIUS_MM`` around MNI coordinates, about 110 voxels each) are kept as they pass, so
+    nothing large is written to disk. Results are kept in ``data_dir()/studyforrest_group/`` and
+    later calls read them from there; asking for a region that is not stored streams the runs
+    again. Runs are concatenated in order, with ``edges`` marking them; parcels are the plain mean
+    of their voxels, and neither they nor the region voxels are z-scored again.
 
     ``annotations`` holds the stimulus annotations used in that paper, concatenated over the same
     runs: ``event`` (narrative event boundaries from independent raters, Ben-Yakov & Henson,
-    2018), ``shot`` (cuts), ``location2`` and ``location3`` (changes of location at two levels; these
-    three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; ``speech`` (1 while someone
-    speaks); ``mfcc`` (change in the sound from one volume to the next, Oetringer et al., 2024), ``normdiff`` (change in
-    the picture) and ``alexnet`` (change in the eight layers of AlexNet, ``(8, T)``). The paper
-    describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the
-    data before relying on it."""
+    2018), ``shot`` (cuts), ``location2`` and ``location3`` (changes of location at two levels;
+    these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; ``speech``;
+    ``mfcc`` (change in the sound from one volume to the next, Oetringer et al., 2024),
+    ``normdiff`` (change in the picture) and ``alexnet`` (change in the eight layers of AlexNet,
+    ``(8, T)``). The paper describes them as delayed by 4.5 s for the haemodynamic response;
+    check the delay on the data before relying on it."""
     import numpy as np
     from . import atlas as _atlas
     from .runs import edges_from_lengths
     runs = tuple(int(r) for r in runs)
+    rois = dict(rois or {})
     folder = data_dir() / "studyforrest_group"
     folder.mkdir(parents=True, exist_ok=True)
     schaefer, table = _atlas.fetch_schaefer(n_rois, networks)
-    labels = None
-    per_run, voxels = [], None
+    grid = None
+    per_run, per_roi, voxels = [], {k: [] for k in rois}, None
     for run in runs:
         cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
-        if not cached.exists():
-            if labels is None:
+        roi_file = folder / f"run-{run}_rois.npz"
+        have = set()
+        if roi_file.exists():
+            with np.load(roi_file) as f:
+                have = {k for k in rois if f"{k}|{rois[k]}|{ROI_RADIUS_MM}" in f.files}
+        if not cached.exists() or have != set(rois):
+            if grid is None:
                 import io
                 import nibabel as nib
                 hdr = nib.Nifti1Header.from_fileobj(io.BytesIO(_first_bytes(drive_url(_SF_REFERENCE), 352)))
-                labels = _atlas.resample_labels(schaefer.data, schaefer.affine,
-                                                tuple(hdr.get_data_shape()[:3]), hdr.get_best_affine())
+                shape, affine = tuple(hdr.get_data_shape()[:3]), hdr.get_best_affine()
+                grid = (_atlas.resample_labels(schaefer.data, schaefer.affine, shape, affine),
+                        sphere_masks(rois, shape, affine))
             if not quiet:
                 print(f"run {run}: averaging into {n_rois} parcels while downloading (about 1 GB)")
-            means, counts = stream_parcel_means(drive_url(_SF_RUNS[run]), labels, n_rois, quiet=quiet)
-            part = cached.with_name(cached.name + ".part.npz")
-            np.savez_compressed(part, data=means.astype(np.float32), voxels=counts)
-            part.rename(cached)
+            means, counts, kept = stream_parcel_means(drive_url(_SF_RUNS[run]), grid[0], n_rois,
+                                                      quiet=quiet, keep=grid[1])
+            for path, arrays in ((cached, dict(data=means.astype(np.float32), voxels=counts)),
+                                 (roi_file, {f"{k}|{rois[k]}|{ROI_RADIUS_MM}": v for k, v in kept.items()})):
+                part = path.with_name(path.name + ".part.npz")
+                np.savez_compressed(part, **arrays)
+                part.rename(path)
         with np.load(cached) as f:
             per_run.append(f["data"].astype(float))
             voxels = f["voxels"] if voxels is None else np.minimum(voxels, f["voxels"])
+        if rois:
+            with np.load(roi_file) as f:
+                for k in rois:
+                    per_roi[k].append(f[f"{k}|{rois[k]}|{ROI_RADIUS_MM}"].astype(float))
     ann_path = download(drive_url(_SF_ANNOTATIONS), folder / "StudyForrest_annotations.npy", quiet=True)
     raw = np.load(ann_path, allow_pickle=True).item()
     annotations = {name: np.concatenate([np.asarray(raw[r][name], float) for r in runs], axis=-1)
                    for name in raw[runs[0]]}
     for name in ("event", "shot", "location2", "location3", "speech"):
         annotations[name] = (annotations[name] != 0).astype(int)
+    rois_out = {}
+    for k, parts in per_roi.items():
+        n = min(p.shape[0] for p in parts)
+        if any(p.shape[0] != n for p in parts):
+            raise ValueError(f"Region {k!r} has a different number of voxels with data in different runs.")
+        rois_out[k] = np.concatenate(parts, axis=1)
     return {"data": np.concatenate(per_run, axis=1),
             "edges": edges_from_lengths([d.shape[1] for d in per_run]),
             "runs": runs, "tr": STUDYFORREST_TR, "annotations": annotations,
-            "table": table, "voxels": voxels}
+            "table": table, "voxels": voxels, "rois": rois_out, "roi_centres": rois}

@@ -369,7 +369,7 @@ GSBS within every run of `(n_features, T)` data: a list of fitted `fast_GSBS` ob
 
 Rows with NaN anywhere are left out, since GSBS cannot use them, and every object gets `rows`, the boolean index of the rows it was fitted on, which `gsbs_patterns` uses to put the patterns back in place. `kmax` is an int or a function of the run length (default half the run, as the authors of GSBS suggest). Other keyword arguments go to `fast_GSBS` (`statewise_detection`, `finetune`, `dmin`, `y`, ...). With `warn`, a fit that is at its limit (`at_limit`) raises a warning.
 
-Used in: *Neural states with GSBS*
+Used in: *Nulls*, *Neural states with GSBS*
 
 ### `states.gsbs_patterns(gsbs, k: int | None = None, n_features: int | None = None) -> np.ndarray`
 
@@ -719,22 +719,28 @@ Direct download URL of a publicly shared Google Drive file (no virus-scan page).
 
 Used in: none yet
 
-### `datasets.stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False)`
+### `datasets.stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False, keep=None)`
 
-Parcel means of a 4-D `.npy` array `(x, y, z, T)` read straight from `url`, without keeping the file: `(n_rois, T)`, plus the number of voxels averaged in each parcel.
+Parcel means of a 4-D `.npy` array `(x, y, z, T)` read straight from `url`, without keeping the file: `(n_rois, T)`, the number of voxels averaged in each parcel, and, for every boolean `(x, y, z)` mask in the dict `keep`, the time series of its voxels with data, `{name: (n_voxels, T)}`.
 
 A C-ordered array stores each voxel's time series in one piece, so the file is read a block of voxels at a time and every block is added into its parcels. Voxels that are zero throughout (outside the data's mask) or not finite are left out. `labels` is the `(x, y, z)` atlas on the array's grid, 0 outside the parcels.
 
 Used in: none yet
 
-### `datasets.studyforrest_group(n_rois: int = 400, networks: int = 7, runs=(1, 2, 3, 5, 6, 7, 8), quiet: bool = False) -> dict`
+### `datasets.sphere_masks(centres: dict, shape, affine, radius_mm: float = 9.0) -> dict`
 
-StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump, as parcel time series: `{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,)}`.
+`{name: (x, y, z) bool}`: the voxels of a grid within `radius_mm` of each centre, given in millimetres (MNI coordinates for an MNI grid).
+
+Used in: none yet
+
+### `datasets.studyforrest_group(n_rois: int = 400, networks: int = 7, runs=(1, 2, 3, 5, 6, 7, 8), rois={early visual: (-10, -88, 4), auditory: (-46, -22, 8), motor: (-38, -24, 56), anterior insula: (-34, 18, 2), angular gyrus: (-46, -64, 32), precuneus: (-6, -58, 40), lateral prefrontal: (-44, 30, 28), medial prefrontal: (-6, 52, 10)}, quiet: bool = False) -> dict`
+
+StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump: `{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,), 'rois': {name: (n_voxels, T)}, 'roi_centres': {name: (x, y, z)}}`.
 
 The group average was made for the paper on anti-correlated neural states (Gözükara et al., eLife reviewed preprint RP109116), which describes it in full: denoised by Liu et al. (2019) with a 200 s high-pass, normalised to MNI space (3 mm), z-scored per voxel and run, hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as in the paper. It is shared in one public Drive folder (`STUDYFORREST_FOLDER`).
 
-Each run is a 1 GB voxel array; it is averaged into Schaefer parcels while it downloads (`stream_parcel_means`), so nothing large is written to disk. The parcel data are kept in `data_dir()/studyforrest_group/` and later calls read them from there. Runs are concatenated in order, with `edges` marking them; each parcel is the plain mean of its voxels, not z-scored again.
+Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it downloads (`stream_parcel_means`), and the voxels of every region in `rois` (spheres of radius `ROI_RADIUS_MM` around MNI coordinates, about 110 voxels each) are kept as they pass, so nothing large is written to disk. Results are kept in `data_dir()/studyforrest_group/` and later calls read them from there; asking for a region that is not stored streams the runs again. Runs are concatenated in order, with `edges` marking them; parcels are the plain mean of their voxels, and neither they nor the region voxels are z-scored again.
 
-`annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech` (1 while someone speaks); `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
+`annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech`; `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
 
 Used in: *Nulls*, *Neural states with GSBS*

@@ -2052,7 +2052,7 @@ The peak is at 0 and 2 s, so the delay is already in the annotations, and we use
 
 A null answers one question, what the measure would look like if the claim were false and everything else about the data were as it is. Building one therefore starts from the claim and the measure, not from a list of methods. We write down:
 
-- the claim, in one sentence (the default network's state boundaries fall at narrative event boundaries)
+- the claim, in one sentence (the state boundaries of the angular gyrus fall at narrative event boundaries)
 - the measure that carries it (the share of event boundaries with a neural boundary within one volume)
 - everything other than the claim that moves the measure (how many neural boundaries there are, how long the states last, how slowly the signal changes, where the runs start and stop)
 - the null, which destroys the claim and keeps the rest of that list.
@@ -2190,34 +2190,28 @@ The group average also shapes what the coupling means. Averaging over 15 people 
 
 ## Boundaries and events
 
-Now the question from the recipe, whether the default network's state boundaries fall at the boundaries between narrative events. We fit GSBS within each run, so that no state crosses from one run into the next, on the parcels of the default network, and the visual network for comparison. The settings (`kmax` a quarter of each run) are discussed in the GSBS notebook later in the series.
+Now the question from the recipe, whether the state boundaries of the angular gyrus, a region of the default network, fall at the boundaries between narrative events. GSBS is fitted to the voxel patterns of a region, here a sphere of about 110 voxels that `studyforrest_group` keeps, and the early visual cortex serves for comparison. A region rather than a whole network, because the timescale of neural states changes within networks as well as between them (see *Neural states with GSBS*). We fit within each run, so that no state crosses from one run into the next; the settings (`kmax` a quarter of each run) are discussed in that notebook.
 """),
     code('''
 try:
-    from statesegmentation import fast_GSBS
+    import statesegmentation
 except ImportError:
     %pip install -q "statesegmentation @ git+https://github.com/drgzkr/statesegmentation.git"
-    from statesegmentation import fast_GSBS
 
-def gsbs_bounds(data, edges):
-    """GSBS within every run: one (T,) boolean vector of boundaries for the whole recording."""
-    out = []
-    for run in runs.split(data, edges):
-        g = fast_GSBS(kmax=run.shape[1] // 4, x=run.T)
-        g.fit(showProgressBar=False)
-        out.append(g.bounds > 0)
-    return np.concatenate(out)
-
-bounds = {net: gsbs_bounds(X[nets == net], edges) for net in ("Default", "Vis")}
-for net, b in bounds.items():
-    lengths = np.diff(states.edges(b), axis=1).ravel()
-    print(f"{net}: {b.sum()} boundaries, median state {np.median(lengths) * TR:.0f} s")
+ROIS = ("angular gyrus", "early visual")
+bounds = {}
+for roi in ROIS:
+    fits = states.fit_gsbs(runs.zscore(sf["rois"][roi], edges), edges=edges, kmax=lambda n: n // 4)
+    bounds[roi] = np.concatenate([g.bounds > 0 for g in fits])   # one (T,) vector over all runs
+    lengths = np.diff(states.edges(bounds[roi]), axis=1).ravel()
+    print(f"{roi}: {sf['rois'][roi].shape[0]} voxels, {bounds[roi].sum()} boundaries, "
+          f"median state {np.median(lengths) * TR:.0f} s")
 '''),
     md("""
-The boundary nulls, on the default network's boundaries in run 1. Each row is one copy, with a tick at every boundary.
+The boundary nulls, on the boundaries of the angular gyrus in run 1. Each row is one copy, with a tick at every boundary.
 """),
     code('''
-b1 = bounds["Default"][edges[0, 0]:edges[0, 1]]
+b1 = bounds["angular gyrus"][edges[0, 0]:edges[0, 1]]
 e1 = runs.single_run(len(b1))
 rng = np.random.default_rng(0)
 copies_b = {"data": b1,
@@ -2260,27 +2254,27 @@ BOUNDARY_NULLS = {
 
 rows = []
 fig, axes = plt.subplots(2, 2, figsize=(13, 6), sharey=True)
-for i, net in enumerate(("Default", "Vis")):
+for i, roi in enumerate(ROIS):
     for j, (ref_name, ref) in enumerate((("events", events), ("cuts", cuts))):
         ax = axes[i, j]
-        observed = hits(bounds[net], ref)
+        observed = hits(bounds[roi], ref)
         for (name, make), c in zip(BOUNDARY_NULLS.items(), ("0.6", "C0", "C3", "C2")):
-            d = nulls.distribution(lambda b: hits(b, ref), lambda g: make(bounds[net], g), N_NULL)
+            d = nulls.distribution(lambda b: hits(b, ref), lambda g: make(bounds[roi], g), N_NULL)
             ax.hist(d, bins=30, histtype="step", lw=1.6, color=c, label=name)
-            rows.append((net, ref_name, name, observed, d.mean(), np.percentile(d, 95), p_upper(observed, d)))
+            rows.append((roi, ref_name, name, observed, d.mean(), np.percentile(d, 95), p_upper(observed, d)))
         ax.axvline(observed, color="k", lw=2)
-        ax.set(title=f"{net} boundaries at {ref_name}", xlabel="share with a neural boundary within 1 volume")
+        ax.set(title=f"{roi} boundaries at {ref_name}", xlabel="share with a neural boundary within 1 volume")
 axes[0, 1].legend(fontsize=8, frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
 fig.tight_layout()
 plt.show()
 
-overlap = pd.DataFrame(rows, columns=["network", "reference", "null", "observed", "null mean", "null 95th", "p"])
+overlap = pd.DataFrame(rows, columns=["region", "reference", "null", "observed", "null mean", "null 95th", "p"])
 overlap.round(3)
 '''),
     md("""
-The default network's boundaries fall at event boundaries far more often than any null predicts, and at cuts no more often than chance. The visual network's boundaries fall at both.
+The boundaries of the angular gyrus fall at event boundaries far more often than any null predicts. At cuts they sit at the edge of chance, and those of the early visual cortex fall at both.
 
-The nulls differ in a way the recipe predicts. Boundaries placed at random clump together more than real states allow, so they cover less of the run and the null comes out lower, which makes it easier to beat. In the visual network, whose states are short and regular, the difference is about five percentage points, as large as the null's own spread. A test that keeps only the number of boundaries would credit the visual network with some alignment that comes from the regular spacing of its states, and for the default network at cuts it gives p = 0.13 where the other nulls give about 0.5.
+The nulls differ in a way the recipe predicts. Boundaries placed at random clump together more than real states allow, so they cover less of the run and the null comes out lower, which makes it easier to beat. In the early visual cortex, whose states are short, the difference is about four percentage points, close to the null's own spread. For the angular gyrus at cuts it changes the conclusion. The nulls that keep the state durations give p of about 0.05, a result to report as uncertain, and random placement gives p = 0.005, which would be reported as alignment with cuts.
 
 The three nulls that keep the durations agree here. They would part ways in other data. `shift_bounds` keeps the order of the durations, which is needed when states lengthen or shorten over a run, but a run of `n` volumes has fewer than `n` distinct shifts, which limits it in short runs. `shuffle_states` gives many more distinct copies and loses the order. Fixing the last state suits runs whose final stretch is special, such as a closing fade.
 
@@ -2288,7 +2282,7 @@ We kept the events and shuffled the neural boundaries. Shuffling the events inst
 
 ## A narrower question: events beyond cuts
 
-Most event boundaries fall on a cut, since a film often cuts when the story moves on. The nulls above destroy the alignment with events and with cuts together, so a significant result could in principle come from the cuts alone. For the default network the cuts on their own show nothing, but the question deserves its own null, which asks whether the default network's boundaries prefer the cuts that start a new event over other cuts.
+Most event boundaries fall on a cut, since a film often cuts when the story moves on. The nulls above destroy the alignment with events and with cuts together, so a significant result could in principle come from the cuts alone. For the angular gyrus the cuts on their own show little, but the question deserves its own null, which asks whether its boundaries prefer the cuts that start a new event over other cuts.
 
 The measure is the share of event boundaries on a cut that have a neural boundary nearby. What has to be destroyed is which cuts are event boundaries; what has to be kept is the neural boundaries as they are and the fact that every reference point is a cut. So the null shuffles the annotation, not the brain, and picks in each run the same number of cuts at random from all its cuts.
 """),
@@ -2304,24 +2298,24 @@ def random_cuts(g):
         out[a + g.choice(np.flatnonzero(cuts[a:b]), size=k, replace=False)] = True
     return out
 
-observed = hits(bounds["Default"], event_cuts)
-d = nulls.distribution(lambda ref: hits(bounds["Default"], ref), random_cuts, N_NULL)
+observed = hits(bounds["angular gyrus"], event_cuts)
+d = nulls.distribution(lambda ref: hits(bounds["angular gyrus"], ref), random_cuts, N_NULL)
 null_panels({"the same number of random cuts": d}, observed,
-            "share with a neural boundary within 1 volume", "default network boundaries at cuts that start an event",
+            "share with a neural boundary within 1 volume", "angular gyrus boundaries at cuts that start an event",
             colours=("C0",))
 print(f"p = {p_upper(observed, d):.4f}")
 '''),
     md("""
-The default network's boundaries prefer the cuts that start a new event. The same data and the same measure gave a different answer to each question, because each question destroyed a different thing.
+The boundaries of the angular gyrus prefer the cuts that start a new event. The same data and the same measure gave a different answer to each question, because each question destroyed a different thing.
 
 ## States beyond the spectrum
 
-The last question is about the segmentation itself. GSBS always finds some states, since slow signals produce patterns that stay similar for a while. Is the state structure of the default network more than what its slow fluctuations and the correlations between its parcels would produce on their own? The measure is how well the states fit, the highest t-distance (the difference between the correlations within and between states that GSBS maximises) for up to 60 states, in run 1.
+The last question is about the segmentation itself. GSBS always finds some states, since slow signals produce patterns that stay similar for a while. Is the state structure of the angular gyrus more than what the slow fluctuations of its voxels and the correlations between them would produce on their own? The measure is how well the states fit, the highest t-distance (the difference between the correlations within and between states that GSBS maximises) for up to 60 states, in run 1.
 
-The claim is about changes over time in the pattern across parcels, so the null has to destroy those and keep the spectrum of every parcel and the correlations between parcels. Phase-randomised nulls with shared phases do exactly that. A phase-randomised null gives every parcel new random Fourier phases while keeping its amplitude spectrum, and sharing the phases across parcels keeps their correlations, so what remains is a stationary signal with the data's spectrum and correlation structure (Prichard & Theiler, 1994). Giving every parcel its own phases would also destroy the correlations between parcels, which leaves no stable patterns for states to form from and makes the test much easier to pass. The time-by-time matrices show the difference.
+The claim is about changes over time in the pattern across voxels, so the null has to destroy those and keep the spectrum of every voxel and the correlations between voxels. Phase-randomised nulls with shared phases do exactly that. A phase-randomised null gives every voxel new random Fourier phases while keeping its amplitude spectrum, and sharing the phases across voxels keeps their correlations, so what remains is a stationary signal with the data's spectrum and correlation structure (Prichard & Theiler, 1994). Giving every voxel its own phases would also destroy the correlations between voxels, which leaves no stable patterns for states to form from and makes the test much easier to pass. The time-by-time matrices show the difference.
 """),
     code('''
-run1 = runs.split(X[nets == "Default"], edges)[0]
+run1 = runs.split(runs.zscore(sf["rois"]["angular gyrus"], edges), edges)[0]
 rng = np.random.default_rng(1)
 copies = {
     "data": run1,
@@ -2342,8 +2336,7 @@ N_PHASE = 20
 KMAX = 60
 
 def best_fit(data):
-    g = fast_GSBS(kmax=KMAX, x=data.T)
-    g.fit(showProgressBar=False)
+    g = states.fit_gsbs(data, kmax=KMAX, warn=False)[0]
     return np.nanmax(g.tdists)
 
 observed = best_fit(run1)
@@ -2351,7 +2344,7 @@ dists = {
     "shared phases": nulls.distribution(best_fit, lambda g: nulls.phase_randomise(run1, rng=g, shared=True), N_PHASE),
     "own phases": nulls.distribution(best_fit, lambda g: nulls.phase_randomise(run1, rng=g, shared=False), N_PHASE),
 }
-null_panels(dists, observed, f"highest t-distance up to {KMAX} states", "default network, run 1",
+null_panels(dists, observed, f"highest t-distance up to {KMAX} states", "angular gyrus, run 1",
             colours=("C2", "0.6"))
 for name, d in dists.items():
     print(f"{name}: {np.sum(d >= observed)} of {N_PHASE} copies fit as well as the data")
@@ -2381,7 +2374,7 @@ summary = pd.DataFrame([
      "which cuts start events", "neural boundaries, that every reference point is a cut"),
     ("is there state structure beyond the spectrum?", "highest t-distance, GSBS refitted",
      "phase-randomised, shared phases",
-     "changes over time in the pattern", "every parcel's spectrum, correlations between parcels"),
+     "changes over time in the pattern", "every voxel's spectrum, correlations between voxels"),
 ], columns=["question", "measure", "null", "destroys", "keeps"])
 summary.style.hide(axis="index").set_properties(**{"text-align": "left"})
 '''),
@@ -2413,7 +2406,7 @@ Brain activity during a film does not drift smoothly. Patterns across a region t
 - what the fitted object holds, and how to bring it into features-by-time arrays
 - state patterns as static figures, along the film, on the cortical surface, compared with one another, and at their boundaries
 - state patterns as movies, with the data beside the state it is in, one frame per state, and a slider
-- fitting many regions at once
+- regions of interest rather than networks, and how their timescales and boundaries compare
 
 We use the StudyForrest group average introduced in *Nulls* (15 people watching Forrest Gump, hyperaligned and averaged), and the first run of the film, 451 volumes of two seconds, across the whole cortex.
 """),
@@ -2614,32 +2607,66 @@ A slider lets you go through the states at your own pace. `interactive.time_slid
 interactive.time_slider(S, tr=TR, trace=label.astype(float), trace_name="state", vmin=-1.5, vmax=1.5)
 '''),
     md("""
-## Many regions
+## Regions of interest
 
-Neural states are usually studied region by region, since regions differ in how fast their states change. `states.fit_gsbs` fits one region at a time; a loop over regions is all a batch needs. Here we fit every network of run 1 separately and compare how long their states last.
+The whole-brain segmentation above is one summary of the cortex, and a useful one, but it mixes regions that change at different speeds. Neural states form a hierarchy of timescales across the cortex, with short states in early sensory regions and long states in association cortex, prefrontal cortex above all (Baldassano et al., 2017; Geerligs et al., 2022). It is tempting to segment each functional network instead, but that hierarchy does not follow the borders of the networks. Regions of the same network tend to share boundaries, yet many networks hold a gradient of timescales of their own, which Geerligs et al. (2022) found in the auditory, sensorimotor, posterior default mode and fronto-parietal networks among others. A segmentation of a whole network's parcels mixes those timescales too, and its boundaries are those of whichever parts change most. For questions about timescales, the unit is a region small enough to sit at one level of the hierarchy.
+
+`studyforrest_group` keeps the voxels of eight spheres of 9 mm radius, chosen in advance, from early visual and auditory cortex to medial prefrontal cortex. Each holds about 110 voxels with data (the motor sphere only 26, since much of it falls outside the data), close to the searchlights of about 100 voxels in that study. We fit GSBS to the voxel patterns of each, within each of the first three runs; set `N_RUNS = 7` to use all of them, which takes about eight minutes instead of three.
 """),
     code('''
-per_network = {}
+N_RUNS = 3
+roi_edges = edges[:N_RUNS]
+roi_fits = {}
 start = time.time()
-for net in dict.fromkeys(nets):
-    g = states.fit_gsbs(run1[nets == net], kmax=lambda n: n // 4)[0]
-    per_network[net] = g
-print(f"{len(per_network)} networks in {time.time() - start:.0f} s")
+for name, voxels in sf["rois"].items():
+    v = runs.zscore(voxels[:, :roi_edges[-1, 1]], roi_edges)
+    roi_fits[name] = states.fit_gsbs(v, edges=roi_edges, kmax=lambda n: n // 4)
+print(f"{len(roi_fits)} regions in {N_RUNS} runs, {time.time() - start:.0f} s")
 
-summary = pd.DataFrame({
-    "parcels": [int(g.rows.sum()) for g in per_network.values()],
-    "states": [g.nstates for g in per_network.values()],
-    "median state (s)": [np.median(np.diff(states.edges(g.bounds), axis=1)) * TR for g in per_network.values()],
-}, index=list(per_network))
-fig, ax = plt.subplots(figsize=(6, 3))
-ax.barh(summary.index, summary["median state (s)"], color=[colours[n] for n in summary.index])
-ax.invert_yaxis()
-ax.set(xlabel="median state duration (s)", title="run 1, one GSBS fit per network")
+def median_duration(g):
+    return np.median(np.diff(states.edges(g.bounds), axis=1)) * TR
+
+per_run = pd.DataFrame({name: [median_duration(g) for g in fits] for name, fits in roi_fits.items()},
+                       index=[f"run {r}" for r in sf["runs"][:N_RUNS]])
+order = per_run.median().sort_values().index
+fig, ax = plt.subplots(figsize=(7, 3.6))
+for i, name in enumerate(order):
+    ax.scatter(per_run[name], np.full(len(per_run), i), color="0.6", s=14)
+    ax.plot([per_run[name].median()] * 2, [i - 0.3, i + 0.3], color="k", lw=2)
+ax.set_yticks(range(len(order)), [f"{n} ({sf['rois'][n].shape[0]} voxels)" for n in order])
+ax.set(xlabel="median state duration (s)", title="one dot per run, line at the median over runs")
 plt.show()
-summary
+per_run.median().round(1).sort_values().to_frame("median over runs (s)").T
 '''),
     md("""
-The visual network's states change fastest, with a median of 12 s, and the limbic network's slowest. The default network, which studies of a hierarchy of timescales across the cortex place among the slowest (Baldassano et al., 2017; Geerligs et al., 2022), is in the middle here, faster than the somatomotor and attention networks. Whole networks are coarse units for that question, since the hierarchy is usually measured in smaller regions, and one run of a group average is a demonstration of the method rather than evidence either way. Whether differences like these are more than chance needs the nulls from *Nulls*, and comparing where the boundaries of different regions fall is the subject of *Boundary alignment*.
+The auditory region changes fastest and the anterior insula and medial prefrontal cortex slowest, with the others between, roughly the order the hierarchy predicts, although with three runs the early visual, parietal and lateral prefrontal regions are hard to tell apart. The dots show how much a single run varies, which is why one run alone would be a poor basis for the comparison, and why more runs give a steadier order (with all seven, the early visual region joins the auditory one at the fast end). The default network holds both ends of this range, the angular gyrus and precuneus in the middle and the medial prefrontal cortex at the top, so its mean would describe none of them.
+
+The boundaries themselves show how the regions relate. Here are the boundaries of every region in run 1, ordered from fast to slow, with the whole-brain boundaries above.
+"""),
+    code('''
+rows_b = {"whole brain": gsbs.bounds > 0}
+rows_b.update({name: roi_fits[name][0].bounds > 0 for name in order})
+fig, ax = plt.subplots(figsize=(12, 3.8))
+for i, (name, b) in enumerate(rows_b.items()):
+    ax.eventplot(np.flatnonzero(b) * TR, lineoffsets=-i, linelengths=0.7, colors="0.2" if i == 0 else "C0")
+ax.set_yticks(-np.arange(len(rows_b)), list(rows_b))
+ax.set_xlabel("time in run 1 (s)")
+plt.show()
+'''),
+    md("""
+Many boundaries of the slow regions line up with a boundary in the fast ones, and some fall across several regions at once, while many boundaries of the fast regions appear nowhere else. That is what a partially nested hierarchy looks like, and how to measure it is the subject of *Boundary alignment*.
+
+A region's states are plotted with the same functions as the whole brain's. Without parcels there are no networks to sort by, and the voxels stay in the order they came in, but the comparison of a fast and a slow region shows the difference in grain directly.
+"""),
+    code('''
+for name in ("early visual", "medial prefrontal"):
+    g = roi_fits[name][0]
+    fig = plotting.state_patterns(states.gsbs_patterns(g), g.bounds, tr=TR,
+                                  title=f"{name}, run 1, {g.nstates} states")
+    plt.show()
+'''),
+    md("""
+A few runs of one group average, in eight regions, demonstrate the method rather than test the hierarchy; whether differences like these are more than chance needs the nulls from *Nulls*.
 
 The plotting methods that come with the GSBS object itself, `plot_summary` and `plot_time_by_time_corr_mtx`, are shown in *Animations and interactive figures*.
 """),
