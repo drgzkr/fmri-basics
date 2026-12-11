@@ -5,7 +5,8 @@ small file for the public folder, so that users download about 15 MB instead of 
 
 Runs ``studyforrest_group`` for the default atlas (400 parcels, 7 networks) and regions, which
 streams any run not yet cached, then writes every run's parcel averages, voxel counts and region
-voxels into ``OUT.npz`` under keys ``run-<r>|parcels|<name>`` and ``run-<r>|rois|<region key>``,
+voxels, and the stimulus annotations, into ``OUT.npz`` under keys ``run-<r>|parcels|<name>``,
+``run-<r>|rois|<region key>`` and ``run-<r>|annotations|<name>``,
 the layout ``datasets._unpack_prepared`` reads. Upload the file to the folder and set
 ``datasets._SF_PREPARED`` to its Drive id.
 """
@@ -30,6 +31,9 @@ def main(out):
         with np.load(folder / f"run-{run}_rois.npz") as f:
             for k in sorted(keys):
                 arrays[f"run-{run}|rois|{k}"] = f[k]
+        with np.load(folder / f"run-{run}_annotations.npz") as f:
+            for k in f.files:
+                arrays[f"run-{run}|annotations|{k}"] = f[k]
     np.savez_compressed(out, **arrays)
     print(f"{out}: {len(arrays)} arrays, {Path(out).stat().st_size / 1e6:.1f} MB")
 

@@ -47,20 +47,25 @@ def download(url: str, dest, quiet: bool = False) -> Path:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
+    with urllib.request.urlopen(url, timeout=120) as r:
         if "drive.usercontent.google.com" in url:
             _refuse_html(r, url)
+        _save_stream(r, part, dest.name, quiet)
+    part.rename(dest)
+    return dest
+
+
+def _save_stream(r, part, name, quiet):
+    with open(part, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while chunk := r.read(1 << 20):
             f.write(chunk)
             done += len(chunk)
             if not quiet and total:
-                print(f"\r{dest.name}: {done / 1e6:.0f} of {total / 1e6:.0f} MB", end="")
+                print(f"\r{name}: {done / 1e6:.0f} of {total / 1e6:.0f} MB", end="")
     if not quiet and total:
         print()
-    part.rename(dest)
-    return dest
 
 
 def pixar(n_subjects: int = 1, age_group: str = "adult") -> dict:
@@ -154,7 +159,7 @@ _SF_REFERENCE = "1Z49j4xcQ_ZQCCD2lTR9aknxYkGw4t50H"   # one hyperaligned run, re
 # The parcel averages (Schaefer 400 x 7) and the voxels of STUDYFORREST_ROIS for every run, in one
 # file of about 15 MB, made by tools/make_studyforrest_prepared.py from what studyforrest_group
 # computes. When it is set, the loader starts from it instead of streaming 7 GB.
-_SF_PREPARED = None
+_SF_PREPARED = "1HanBwDpn0jkPozjrcq4gVYHVmjfR5dJB"
 
 
 def drive_url(file_id: str) -> str:
@@ -275,7 +280,8 @@ def _unpack_prepared(path, folder) -> None:
             run, kind, name = k.split("|", 2)
             per_run.setdefault((run, kind), {})[name] = z[k]
     for (run, kind), arrays in per_run.items():
-        target = folder / (f"{run}_schaefer400x7.npz" if kind == "parcels" else f"{run}_rois.npz")
+        target = folder / {"parcels": f"{run}_schaefer400x7.npz", "rois": f"{run}_rois.npz",
+                           "annotations": f"{run}_annotations.npz"}[kind]
         if kind == "rois" and target.exists():
             with np.load(target) as old:
                 arrays = {**{k: old[k] for k in old.files}, **arrays}
@@ -332,6 +338,8 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
     per_run, per_roi, voxels = [], {k: [] for k in rois}, None
 
     def needs_data(run):
+        if not (folder / f"run-{run}_annotations.npz").exists():
+            return True
         cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
         roi_file = folder / f"run-{run}_rois.npz"
         if not cached.exists() or (rois and not roi_file.exists()):
@@ -340,8 +348,14 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
             return any(key[k] not in f.files for k in rois)
 
     if _SF_PREPARED and (n_rois, networks) == (400, 7) and any(needs_data(r) for r in runs):
-        prepared = download(drive_url(_SF_PREPARED), folder / "StudyForrest_group_prepared.npz", quiet=quiet)
-        _unpack_prepared(prepared, folder)
+        try:
+            prepared = download(drive_url(_SF_PREPARED), folder / "StudyForrest_group_prepared.npz",
+                                quiet=quiet)
+            _unpack_prepared(prepared, folder)
+        except OSError as err:
+            import warnings
+            warnings.warn(f"The prepared file could not be downloaded ({err}); using what is "
+                          "already on disk and streaming the rest.", stacklevel=2)
     for run in runs:
         cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
         roi_file = folder / f"run-{run}_rois.npz"
@@ -373,8 +387,16 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
             with np.load(roi_file) as f:
                 for k in rois:
                     per_roi[k].append(f[key[k]].astype(float))
-    ann_path = download(drive_url(_SF_ANNOTATIONS), folder / "StudyForrest_annotations.npy", quiet=True)
-    raw = np.load(ann_path, allow_pickle=True).item()
+    if not all((folder / f"run-{r}_annotations.npz").exists() for r in runs):
+        ann_path = download(drive_url(_SF_ANNOTATIONS), folder / "StudyForrest_annotations.npy", quiet=True)
+        raw = np.load(ann_path, allow_pickle=True).item()
+        for r in raw:
+            np.savez_compressed(folder / f"run-{r}_annotations.npz",
+                                **{name: np.asarray(v, float) for name, v in raw[r].items()})
+    raw = {}
+    for r in runs:
+        with np.load(folder / f"run-{r}_annotations.npz") as f:
+            raw[r] = {name: f[name] for name in f.files}
     annotations = {name: np.concatenate([np.asarray(raw[r][name], float) for r in runs], axis=-1)
                    for name in raw[runs[0]]}
     for name in ("event", "shot", "location2", "location3", "speech"):

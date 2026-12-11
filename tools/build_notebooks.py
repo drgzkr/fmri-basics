@@ -2027,7 +2027,7 @@ print(X.shape, "in", len(edges), "runs of", (edges[:, 1] - edges[:, 0]).tolist()
 print("parcels without data:", table.loc[~runs.valid_rows(X), "name"].tolist())
 '''),
     md("""
-The first time, this streams each run (about 1 GB of voxels) from the public folder the data are shared in and averages it into the 400 Schaefer parcels as it arrives, which takes ten minutes or so; only the parcel averages are kept on disk, and later runs of the notebook read them in seconds. Two parcels at the edge of the brain have no voxels in the data and stay NaN.
+The first time, this downloads a prepared file of about 14 MB from the public folder the data are shared in, with the averages of the 400 Schaefer parcels, the voxels of eight regions and the annotations of every run, and later runs of the notebook read them from disk. The full data are about 1 GB of voxels per run. Asking for another atlas resolution or other regions streams every run and averages it as it arrives, which takes ten minutes or so and keeps only the averages on disk. In Colab, `KEEP_ON_DRIVE` in the cell near the top keeps what was downloaded between sessions. Two parcels at the edge of the brain have no voxels in the data and stay NaN.
 
 Before we use the annotations we check their timing. The paper describes them as delayed by 4.5 s for the haemodynamic response, and if that is true, the pattern in the visual network should change most at the volume a cut is marked on. We correlate the cuts with the pattern change of the visual network (1 minus the correlation between neighbouring volumes, from *Cleaning and quality checks*) at a range of lags, without letting any lag cross from one run into the next.
 """),
@@ -2429,7 +2429,7 @@ tested = runs.valid_rows(X)
 print(X.shape, "in", len(edges), "runs;", tested.sum(), "parcels with data")
 '''),
     md("""
-The first time, this streams the data from their public folder as in *Nulls*, which takes about ten minutes; later runs of the notebook read the parcel averages from disk. Both the parcels and the annotation are z-scored within each run, so that the correlation over the whole film is the average of the correlations within runs, weighted by their length.
+The first time, this downloads the prepared parcel averages from their public folder, as in *Nulls* (about 14 MB); later runs of the notebook read them from disk. Both the parcels and the annotation are z-scored within each run, so that the correlation over the whole film is the average of the correlations within runs, weighted by their length.
 
 ## From a null distribution to a p-value
 
@@ -2681,7 +2681,7 @@ T1 = run1.shape[1]
 print(run1.shape)
 '''),
     md("""
-The first time, `studyforrest_group` streams the data from their public folder into parcels (ten minutes or so); after that it reads them from disk.
+The first time, `studyforrest_group` downloads the prepared parcel averages and region voxels from their public folder (about 14 MB, see *Nulls*); after that it reads them from disk.
 
 ## Fitting GSBS
 
