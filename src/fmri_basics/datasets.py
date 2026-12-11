@@ -151,6 +151,10 @@ _SF_RUNS = {1: "16XWr-mU_nFb0sUVmvXT-ranbJWZOFJ7B", 2: "1HEFypaqFtBpGThcyjL8k-R5
             7: "1krNwiKM4CFTqubmuUNT0NjmZXGVvoOL4", 8: "1c5uNFB-h2XcEmK7EP9uQdjgbtLffax4h"}
 _SF_ANNOTATIONS = "1n4qkGFjGmkY9YZ2-7VKzZGaeQ2GKd03u"
 _SF_REFERENCE = "1Z49j4xcQ_ZQCCD2lTR9aknxYkGw4t50H"   # one hyperaligned run, read for its header only
+# The parcel averages (Schaefer 400 x 7) and the voxels of STUDYFORREST_ROIS for every run, in one
+# file of about 15 MB, made by tools/make_studyforrest_prepared.py from what studyforrest_group
+# computes. When it is set, the loader starts from it instead of streaming 7 GB.
+_SF_PREPARED = None
 
 
 def drive_url(file_id: str) -> str:
@@ -261,6 +265,25 @@ STUDYFORREST_ROIS = {
 }
 
 
+def _unpack_prepared(path, folder) -> None:
+    """Write the per-run cache files of ``studyforrest_group`` from the prepared file, keeping any
+    region already cached that the file does not hold."""
+    import numpy as np
+    with np.load(path) as z:
+        per_run = {}
+        for k in z.files:
+            run, kind, name = k.split("|", 2)
+            per_run.setdefault((run, kind), {})[name] = z[k]
+    for (run, kind), arrays in per_run.items():
+        target = folder / (f"{run}_schaefer400x7.npz" if kind == "parcels" else f"{run}_rois.npz")
+        if kind == "rois" and target.exists():
+            with np.load(target) as old:
+                arrays = {**{k: old[k] for k in old.files}, **arrays}
+        part = target.with_name(target.name + ".part.npz")
+        np.savez_compressed(part, **arrays)
+        part.rename(target)
+
+
 def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_RUNS,
                        rois=STUDYFORREST_ROIS, quiet: bool = False) -> dict:
     """StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump:
@@ -274,7 +297,10 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
     hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as
     in the paper. It is shared in one public Drive folder (``STUDYFORREST_FOLDER``).
 
-    Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it downloads
+    For the default atlas (400 parcels, 7 networks) and regions, the parcel averages and region
+    voxels of every run come from one prepared file of about 15 MB in the same folder. Otherwise,
+    or for anything that file does not hold, each run is streamed: a run is a 1 GB voxel array,
+    averaged into Schaefer parcels while it downloads
     (``stream_parcel_means``), and the voxels of every region in ``rois`` (``{name: parcel name}``,
     parcels of the same atlas, about 100 voxels each) are kept as they pass, so nothing large is written to disk. Results are kept in ``data_dir()/studyforrest_group/`` and
     later calls read them from there; asking for a region that is not stored streams the runs
@@ -304,6 +330,18 @@ def studyforrest_group(n_rois: int = 400, networks: int = 7, runs=STUDYFORREST_R
     key = {k: f"{k}|schaefer{n_rois}x{networks}|{rois[k]}" for k in rois}
     grid = None
     per_run, per_roi, voxels = [], {k: [] for k in rois}, None
+
+    def needs_data(run):
+        cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
+        roi_file = folder / f"run-{run}_rois.npz"
+        if not cached.exists() or (rois and not roi_file.exists()):
+            return True
+        with np.load(roi_file) as f:
+            return any(key[k] not in f.files for k in rois)
+
+    if _SF_PREPARED and (n_rois, networks) == (400, 7) and any(needs_data(r) for r in runs):
+        prepared = download(drive_url(_SF_PREPARED), folder / "StudyForrest_group_prepared.npz", quiet=quiet)
+        _unpack_prepared(prepared, folder)
     for run in runs:
         cached = folder / f"run-{run}_schaefer{n_rois}x{networks}.npz"
         roi_file = folder / f"run-{run}_rois.npz"
