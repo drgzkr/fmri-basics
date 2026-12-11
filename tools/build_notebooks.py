@@ -2011,6 +2011,7 @@ Almost every result from naturalistic data is a comparison with chance, and in n
 We use StudyForrest (Hanke et al., 2016), in which 15 people watched the film Forrest Gump in eight runs. The data are the group average prepared for Gözükara et al. (2026), which was denoised, normalised to MNI space, z-scored, hyperaligned and averaged over participants. Run 4 was used to fit the hyperalignment and is left out, which leaves seven runs and 3111 volumes of two seconds. They come with annotations of the film, among them the cuts (Häusler & Hanke, 2016) and the boundaries between narrative events marked by independent raters (Ben-Yakov & Henson, 2018).
 """),
     code(SETUP),
+    code(DRIVE),
     md("## Configuration"),
     code('''
 import pandas as pd
@@ -2413,6 +2414,7 @@ A null distribution says what a measure would look like by chance, and turning i
 We use the StudyForrest group average from *Nulls* (Hanke et al., 2016; Gözükara et al., 2026), seven runs and 3111 volumes of two seconds, with annotations of the film. The question throughout is which parts of the cortex follow the changes in the picture, measured as the correlation of each parcel with the picture-change annotation (how much the picture changes from one volume to the next, already delayed for the haemodynamic response, as *Nulls* checks). The null is a circular shift within runs, which *Nulls* justifies for this question, since it destroys the alignment of brain and film and keeps the autocorrelation of both.
 """),
     code(SETUP),
+    code(DRIVE),
     md("## Configuration"),
     code('''
 import pandas as pd
@@ -2661,6 +2663,7 @@ Brain activity during a film does not drift smoothly. Patterns across a region t
 We use the StudyForrest group average introduced in *Nulls* (15 people watching Forrest Gump, hyperaligned and averaged), and the first run of the film, 451 volumes of two seconds, across the whole cortex.
 """),
     code(SETUP),
+    code(DRIVE),
     md("## Configuration"),
     code('''
 import time

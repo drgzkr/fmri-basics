@@ -48,6 +48,8 @@ def download(url: str, dest, quiet: bool = False) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
+        if "drive.usercontent.google.com" in url:
+            _refuse_html(r, url)
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while chunk := r.read(1 << 20):
@@ -156,9 +158,27 @@ def drive_url(file_id: str) -> str:
     return f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 
 
+def _refuse_html(r, url: str) -> None:
+    """Google Drive answers with a web page instead of the file when the file's download quota is
+    used up, or when it cannot be reached; stop with a message that says so."""
+    if "text/html" not in (r.headers.get("Content-Type") or ""):
+        return
+    page = r.read(20000).decode("utf8", "replace")
+    if "Too many users" in page or "Quota exceeded" in page:
+        raise OSError(
+            "Google Drive refuses this download for now: the file has been downloaded too often "
+            "recently (its download quota), which resets within 24 hours. Runs already processed are "
+            f"kept in {data_dir()}, so running the cell again later continues where it stopped; in "
+            "Colab, set KEEP_ON_DRIVE = True in the cell near the top of the notebook so they survive the "
+            "session.")
+    raise OSError(f"Expected a file but got a web page from {url}; the link may have changed or "
+                  "the file may no longer be shared.")
+
+
 def _first_bytes(url: str, n: int) -> bytes:
     req = urllib.request.Request(url, headers={"Range": f"bytes=0-{n - 1}"})
     with urllib.request.urlopen(req, timeout=120) as r:
+        _refuse_html(r, url)
         return r.read(n)
 
 
@@ -187,6 +207,7 @@ def stream_parcel_means(url: str, labels, n_rois: int, quiet: bool = False, keep
     keep = {k: np.asarray(m, bool).ravel() for k, m in (keep or {}).items()}
     kept = {k: [] for k in keep}
     with urllib.request.urlopen(url, timeout=300) as r:
+        _refuse_html(r, url)
         version = np.lib.format.read_magic(r)
         read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
                        else np.lib.format.read_array_header_2_0)
