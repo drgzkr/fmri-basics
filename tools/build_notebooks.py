@@ -1916,7 +1916,7 @@ interactive.lines(net_means, names, tr=TR, title="Mean of every network over the
     md("""
 ## Figures of a state segmentation
 
-GSBS (greedy state boundary search; Geerligs et al., 2021) divides a series of brain patterns into 'neural states', periods in which the pattern stays relatively stable, separated by boundaries where it changes. The GSBS object in the `statesegmentation` package has two plotting methods, a time-by-time correlation matrix with the states drawn on it, and a summary of the whole fit. `plotting.time_by_time` and `plotting.segmentation` rewrite them for plain arrays, so that they work with any segmentation, whether it comes from GSBS, another method or an annotation of the film.
+GSBS (greedy state boundary search; Geerligs et al., 2021) divides a series of brain patterns into 'neural states', periods in which the pattern stays relatively stable, separated by boundaries where it changes. The GSBS object in the `statesegmentation` package has two plotting methods of its own, a summary of the whole fit and a time-by-time correlation matrix with the states drawn on it, ready for a paper. We use them first, straight from the fitted object. `plotting.time_by_time` and `plotting.segmentation` then redo the same figures on plain arrays, so that they work with any segmentation, whether it comes from GSBS, another method or an annotation of the film.
 
 Fitting GSBS and choosing its settings have a notebook of their own later in the series. Here we fit it once, on the parcels of the visual network, to have something to draw. GSBS expects time by features, so we pass the transpose.
 """),
@@ -1932,6 +1932,35 @@ gsbs.fit(showProgressBar=False)
 print(f"{gsbs.nstates} states in {T} volumes")
 '''),
     md("""
+### The plots that come with GSBS
+
+`plot_summary` needs no arguments. It draws the fit for every number of states, the time-by-time matrix with a white box on each state, the data with a red bar for each boundary's strength, and the data with every volume replaced by its state's mean pattern. The axes are in volumes and the colours are matplotlib's defaults, which makes it a quick look at a fit more than a figure for a paper. It also shows the figure itself and returns nothing, so to keep a copy, save it from the notebook's output.
+"""),
+    code('''
+gsbs.plot_summary()
+'''),
+    md("""
+`plot_time_by_time_corr_mtx` is the one for papers. It draws the time-by-time matrix alone, small and at high resolution, with time in minutes, a diverging colour map fixed at ±1 and thin boxes on the states, and it can save the figure as it draws it. Its arguments set the title, the size (`scale`), the font size, the colour and width of the boxes, the colour map, the TR, how often a time label appears (`time_tick_fraction`, every nth volume), a window of volumes to show (`from_time` and `until_time`, which default to the first 200), and the file to save to. Saving uses a transparent background, which suits a figure that goes into a layout program.
+"""),
+    code('''
+gsbs.plot_time_by_time_corr_mtx(title="Visual network", tr_in_seconds=TR,
+                                time_tick_fraction=30, until_time=T,
+                                save_figures=True, save_path=results / "gsbs_visual_tbt.png",
+                                dpi=300)
+'''),
+    md("""
+The window is useful in a long run, where boxes of a few volumes are too small to see. Here it zooms in on the first two minutes, with the boxes in a colour that stands out against both ends of the colour map.
+"""),
+    code('''
+gsbs.plot_time_by_time_corr_mtx(title="First two minutes", tr_in_seconds=TR,
+                                time_tick_fraction=15, from_time=0, until_time=60,
+                                line_color="limegreen", line_width=0.4)
+'''),
+    md("""
+### The same figures on plain arrays
+
+The methods above draw what the object holds, the data it was fitted on and its best solution. To draw another number of states, another set of data with the same boundaries (the whole brain cut at the visual network's boundaries, say), boundaries from somewhere other than GSBS, or a panel inside a larger figure, the toolkit's versions take the data and the boundaries as arguments, and `time_by_time` draws on an axis you give it.
+
 The time-by-time matrix correlates the pattern at every volume with the pattern at every other. Volumes in the same state correlate more with one another than with their neighbours in other states, which shows as squares along the diagonal, and each box marks one state.
 """),
     code('''
@@ -1941,7 +1970,7 @@ plotting.time_by_time(G[visual], gsbs.bounds, ax=ax, tr=TR,
 plt.show()
 '''),
     md("""
-The summary shows the fit for every number of states (the 't-distance', the difference between the correlations within and between states, which GSBS maximises), the time-by-time matrix, the data with each boundary's strength (1 minus the correlation between the mean patterns before and after it), and the data again with every volume replaced by its state's mean pattern. The last panel is what the segmentation keeps of the data, and comparing it with the panel above shows what it leaves out.
+`plotting.segmentation` draws the four panels of `plot_summary`, with time in minutes and the colour maps of the rest of the series. The fit for every number of states is the 't-distance', the difference between the correlations within and between states, which GSBS maximises, and a boundary's strength is 1 minus the correlation between the mean patterns before and after it. The last panel is what the segmentation keeps of the data, and comparing it with the panel above shows what it leaves out.
 """),
     code('''
 fig = plotting.segmentation(G[visual], gsbs.bounds, gsbs.strengths, gsbs.tdists, tr=TR,
@@ -1957,7 +1986,7 @@ interactive.segmentation_slider(G[visual], gsbs.all_bounds, gsbs.tdists, tr=TR)
     md("""
 ## Saving and sharing
 
-Movies saved by `animate.save` are ordinary files, and the static figures are matplotlib figures, saved with `savefig`. Plotly figures save as standalone HTML pages with `fig.write_html("name.html")`, which open in any browser without Python. Sliders live in the notebook only.
+Movies saved by `animate.save` are ordinary files, and the static figures are matplotlib figures, saved with `savefig`, apart from the two GSBS methods, which show their figure and close it (`plot_time_by_time_corr_mtx` saves through its own `save_figures` and `save_path`). Plotly figures save as standalone HTML pages with `fig.write_html("name.html")`, which open in any browser without Python. Sliders live in the notebook only.
 """),
 ]
 
