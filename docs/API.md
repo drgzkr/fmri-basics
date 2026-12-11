@@ -495,7 +495,7 @@ Used in: *Animations and interactive figures*
 
 One value per Schaefer parcel on the inflated surface, through the annotation files.
 
-Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*
+Used in: *Atlases*, *Region data*, *Cleaning and quality checks*, *Maps on the cortical surface*, *Neural states with GSBS*
 
 ### `surface.plot_vertices(vertex_values: dict, ax=None, cmap=RdBu_r, vmin=None, vmax=None, title=None, colorbar=True, label=None, height: int = 300)`
 
@@ -727,19 +727,13 @@ A C-ordered array stores each voxel's time series in one piece, so the file is r
 
 Used in: none yet
 
-### `datasets.sphere_masks(centres: dict, shape, affine, radius_mm: float = 9.0) -> dict`
+### `datasets.studyforrest_group(n_rois: int = 400, networks: int = 7, runs=(1, 2, 3, 5, 6, 7, 8), rois={early visual: 7Networks_LH_Vis_18, auditory: 7Networks_LH_SomMot_2, motor: 7Networks_LH_SomMot_26, anterior insula: 7Networks_LH_SalVentAttn_FrOperIns_5, angular gyrus: 7Networks_LH_Default_Par_4, precuneus: 7Networks_LH_Default_pCunPCC_11, lateral prefrontal: 7Networks_LH_Cont_PFCl_5, medial prefrontal: 7Networks_LH_Default_PFC_9}, quiet: bool = False) -> dict`
 
-`{name: (x, y, z) bool}`: the voxels of a grid within `radius_mm` of each centre, given in millimetres (MNI coordinates for an MNI grid).
-
-Used in: none yet
-
-### `datasets.studyforrest_group(n_rois: int = 400, networks: int = 7, runs=(1, 2, 3, 5, 6, 7, 8), rois={early visual: (-10, -88, 4), auditory: (-46, -22, 8), motor: (-38, -24, 56), anterior insula: (-34, 18, 2), angular gyrus: (-46, -64, 32), precuneus: (-6, -58, 40), lateral prefrontal: (-44, 30, 28), medial prefrontal: (-6, 52, 10)}, quiet: bool = False) -> dict`
-
-StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump: `{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,), 'rois': {name: (n_voxels, T)}, 'roi_centres': {name: (x, y, z)}}`.
+StudyForrest (Hanke et al., 2016) averaged over 15 participants who watched Forrest Gump: `{'data': (n_rois, T), 'edges': (n_runs, 2), 'runs', 'tr': 2.0, 'annotations': {name: (T,) or (k, T)}, 'table': parcel table, 'voxels': (n_rois,), 'rois': {name: (n_voxels, T)}, 'roi_parcels': {name: parcel name}}`.
 
 The group average was made for the paper on anti-correlated neural states (Gözükara et al., eLife reviewed preprint RP109116), which describes it in full: denoised by Liu et al. (2019) with a 200 s high-pass, normalised to MNI space (3 mm), z-scored per voxel and run, hyperaligned on run 4 with searchlight hyperalignment, and averaged. Run 4 is left out, as in the paper. It is shared in one public Drive folder (`STUDYFORREST_FOLDER`).
 
-Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it downloads (`stream_parcel_means`), and the voxels of every region in `rois` (spheres of radius `ROI_RADIUS_MM` around MNI coordinates, about 110 voxels each) are kept as they pass, so nothing large is written to disk. Results are kept in `data_dir()/studyforrest_group/` and later calls read them from there; asking for a region that is not stored streams the runs again. Runs are concatenated in order, with `edges` marking them; parcels are the plain mean of their voxels, and neither they nor the region voxels are z-scored again.
+Each run is a 1 GB voxel array. It is averaged into Schaefer parcels while it downloads (`stream_parcel_means`), and the voxels of every region in `rois` (`{name: parcel name}`, parcels of the same atlas, about 100 voxels each) are kept as they pass, so nothing large is written to disk. Results are kept in `data_dir()/studyforrest_group/` and later calls read them from there; asking for a region that is not stored streams the runs again. Runs are concatenated in order, with `edges` marking them; parcels are the plain mean of their voxels, and neither they nor the region voxels are z-scored again.
 
 `annotations` holds the stimulus annotations used in that paper, concatenated over the same runs: `event` (narrative event boundaries from independent raters, Ben-Yakov & Henson, 2018), `shot` (cuts), `location2` and `location3` (changes of location at two levels; these three from Häusler & Hanke, 2016), all 1 at a boundary and 0 elsewhere; `speech`; `mfcc` (change in the sound from one volume to the next, Oetringer et al., 2024), `normdiff` (change in the picture) and `alexnet` (change in the eight layers of AlexNet, `(8, T)`). The paper describes them as delayed by 4.5 s for the haemodynamic response; check the delay on the data before relying on it.
 

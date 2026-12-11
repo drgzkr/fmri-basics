@@ -2190,7 +2190,7 @@ The group average also shapes what the coupling means. Averaging over 15 people 
 
 ## Boundaries and events
 
-Now the question from the recipe, whether the state boundaries of the angular gyrus, a region of the default network, fall at the boundaries between narrative events. GSBS is fitted to the voxel patterns of a region, here a sphere of about 110 voxels that `studyforrest_group` keeps, and the early visual cortex serves for comparison. A region rather than a whole network, because the timescale of neural states changes within networks as well as between them (see *Neural states with GSBS*). We fit within each run, so that no state crosses from one run into the next; the settings (`kmax` a quarter of each run) are discussed in that notebook.
+Now the question from the recipe, whether the state boundaries of the angular gyrus, a region of the default network, fall at the boundaries between narrative events. GSBS is fitted to the voxel patterns of a region, here one parcel of the Schaefer atlas, of about 100 voxels, whose voxels `studyforrest_group` keeps, and the early visual cortex serves for comparison. A region rather than a whole network, because the timescale of neural states changes within networks as well as between them (see *Neural states with GSBS*). We fit within each run, so that no state crosses from one run into the next; the settings (`kmax` a quarter of each run) are discussed in that notebook.
 """),
     code('''
 try:
@@ -2272,9 +2272,9 @@ overlap = pd.DataFrame(rows, columns=["region", "reference", "null", "observed",
 overlap.round(3)
 '''),
     md("""
-The boundaries of the angular gyrus fall at event boundaries far more often than any null predicts. At cuts they sit at the edge of chance, and those of the early visual cortex fall at both.
+The boundaries of the angular gyrus fall at event boundaries far more often than any null predicts. They also fall at cuts more often than chance, by less, and those of the early visual cortex fall at both.
 
-The nulls differ in a way the recipe predicts. Boundaries placed at random clump together more than real states allow, so they cover less of the run and the null comes out lower, which makes it easier to beat. In the early visual cortex, whose states are short, the difference is about four percentage points, close to the null's own spread. For the angular gyrus at cuts it changes the conclusion. The nulls that keep the state durations give p of about 0.05, a result to report as uncertain, and random placement gives p = 0.005, which would be reported as alignment with cuts.
+The nulls differ in a way the recipe predicts. Boundaries placed at random clump together more than real states allow, so they cover less of the run and the null comes out lower, which makes it easier to beat. In the angular gyrus, whose states are long, the difference is about two percentage points and changes nothing. In the early visual cortex, whose states are short, it is about five points, and at cuts it changes how strong the result looks. Random placement puts the observed share far beyond every copy (p = 0.001), while the nulls that keep the state durations put it just past their 95th percentile (p of about 0.02 to 0.03). The alignment with cuts survives, but it is much weaker than random placement would have us report.
 
 The three nulls that keep the durations agree here. They would part ways in other data. `shift_bounds` keeps the order of the durations, which is needed when states lengthen or shorten over a run, but a run of `n` volumes has fewer than `n` distinct shifts, which limits it in short runs. `shuffle_states` gives many more distinct copies and loses the order. Fixing the last state suits runs whose final stretch is special, such as a closing fade.
 
@@ -2282,7 +2282,7 @@ We kept the events and shuffled the neural boundaries. Shuffling the events inst
 
 ## A narrower question: events beyond cuts
 
-Most event boundaries fall on a cut, since a film often cuts when the story moves on. The nulls above destroy the alignment with events and with cuts together, so a significant result could in principle come from the cuts alone. For the angular gyrus the cuts on their own show little, but the question deserves its own null, which asks whether its boundaries prefer the cuts that start a new event over other cuts.
+Most event boundaries fall on a cut, since a film often cuts when the story moves on. The nulls above destroy the alignment with events and with cuts together, so a significant result could in principle come from the cuts alone. The angular gyrus aligns with cuts as well, so the question deserves its own null, which asks whether its boundaries prefer the cuts that start a new event over other cuts.
 
 The measure is the share of event boundaries on a cut that have a neural boundary nearby. What has to be destroyed is which cuts are event boundaries; what has to be kept is the neural boundaries as they are and the fact that every reference point is a cut. So the null shuffles the annotation, not the brain, and picks in each run the same number of cuts at random from all its cuts.
 """),
@@ -2350,7 +2350,7 @@ for name, d in dists.items():
     print(f"{name}: {np.sum(d >= observed)} of {N_PHASE} copies fit as well as the data")
 '''),
     md("""
-With shared phases, one copy in 20 fits as well as the data and most of the others come close, so much of the structure GSBS finds would be there in a stationary signal with the same spectrum and correlations, and 20 copies cannot tell whether the rest is more than chance. Against copies with their own phases the data fit far better than any copy, and reporting that comparison would overstate the case.
+With shared phases, two copies in 20 fit as well as the data and most of the others come close, so much of the structure GSBS finds would be there in a stationary signal with the same spectrum and correlations, and 20 copies cannot tell whether the rest is more than chance. Against copies with their own phases the data fit far better than any copy, and reporting that comparison would overstate the case.
 
 Two more points about building nulls apply here. A phase-randomised null keeps the spectrum of the data as they are, after every filter, so it needs no further filtering; a null built from scratch, such as white noise, has to go through the same filters as the data (see *What filtering does to a result*). And phase randomisation works within each run, since a run's spectrum is its own.
 
@@ -2611,7 +2611,7 @@ interactive.time_slider(S, tr=TR, trace=label.astype(float), trace_name="state",
 
 The whole-brain segmentation above is one summary of the cortex, and a useful one, but it mixes regions that change at different speeds. Neural states form a hierarchy of timescales across the cortex, with short states in early sensory regions and long states in association cortex, prefrontal cortex above all (Baldassano et al., 2017; Geerligs et al., 2022). It is tempting to segment each functional network instead, but that hierarchy does not follow the borders of the networks. Regions of the same network tend to share boundaries, yet many networks hold a gradient of timescales of their own, which Geerligs et al. (2022) found in the auditory, sensorimotor, posterior default mode and fronto-parietal networks among others. A segmentation of a whole network's parcels mixes those timescales too, and its boundaries are those of whichever parts change most. For questions about timescales, the unit is a region small enough to sit at one level of the hierarchy.
 
-`studyforrest_group` keeps the voxels of eight spheres of 9 mm radius, chosen in advance, from early visual and auditory cortex to medial prefrontal cortex. Each holds about 110 voxels with data (the motor sphere only 26, since much of it falls outside the data), close to the searchlights of about 100 voxels in that study. We fit GSBS to the voxel patterns of each, within each of the first three runs; set `N_RUNS = 7` to use all of them, which takes about eight minutes instead of three.
+`studyforrest_group` keeps the voxels of eight parcels of the same Schaefer atlas, chosen in advance, from early visual and auditory cortex to medial prefrontal cortex (`sf["roi_parcels"]` gives their names). Each is the parcel under a typical coordinate for its region and holds about 100 voxels (the motor parcel only 42, since part of it falls outside the data), close to the searchlights of about 100 voxels in that study. Geerligs et al. (2022) moved searchlights across the whole cortex to map the gradients in detail; parcels are coarser, but they come with the atlas we already use, and a parcel's states can be set beside its mean time series and its network without converting anything. We fit GSBS to the voxel patterns of each, within each of the first three runs; set `N_RUNS = 7` to use all of them, which takes about eight minutes instead of three.
 """),
     code('''
 N_RUNS = 3
@@ -2636,10 +2636,17 @@ for i, name in enumerate(order):
 ax.set_yticks(range(len(order)), [f"{n} ({sf['rois'][n].shape[0]} voxels)" for n in order])
 ax.set(xlabel="median state duration (s)", title="one dot per run, line at the median over runs")
 plt.show()
+
+parcel_durations = np.full(len(table), np.nan)
+for name, parcel in sf["roi_parcels"].items():
+    parcel_durations[table.loc[table["name"] == parcel, "id"].item() - 1] = per_run[name].median()
+surface.plot_parcels(parcel_durations, cmap="viridis", vmin=10, vmax=30, label="median state duration (s)",
+                     title="the eight parcels, coloured by their median state duration")
+plt.show()
 per_run.median().round(1).sort_values().to_frame("median over runs (s)").T
 '''),
     md("""
-The auditory region changes fastest and the anterior insula and medial prefrontal cortex slowest, with the others between, roughly the order the hierarchy predicts, although with three runs the early visual, parietal and lateral prefrontal regions are hard to tell apart. The dots show how much a single run varies, which is why one run alone would be a poor basis for the comparison, and why more runs give a steadier order (with all seven, the early visual region joins the auditory one at the fast end). The default network holds both ends of this range, the angular gyrus and precuneus in the middle and the medial prefrontal cortex at the top, so its mean would describe none of them.
+The auditory and early visual regions change fastest and the medial prefrontal cortex slowest, with the others between, roughly the order the hierarchy predicts, although with three runs most of the middle regions lie within a few seconds of each other. The dots show how much a single run varies, which is why one run alone would be a poor basis for the comparison, and why more runs give a steadier order (with all seven, the early visual region is the fastest, at about 10 s, and the angular gyrus and anterior insula join the medial prefrontal cortex at the slow end). The default network spans much of this range, with the precuneus near the middle, the angular gyrus slower and the medial prefrontal cortex at the top, so its mean would describe none of them.
 
 The boundaries themselves show how the regions relate. Here are the boundaries of every region in run 1, ordered from fast to slow, with the whole-brain boundaries above.
 """),

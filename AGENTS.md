@@ -24,7 +24,7 @@ A Python package (`src/fmri_basics/`) and a series of Colab tutorials (`notebook
 | `src/fmri_basics/plotting.py` | slice montages, carpet plots, matrices sorted by network, network bars, time-by-time matrices with states, segmentation summaries, state patterns along time, small multiples on the surface |
 | `src/fmri_basics/animate.py` | movies (surface over time, several arrays stacked, any figure), shown in notebooks or saved as MP4 and GIF |
 | `src/fmri_basics/interactive.py` | ipywidgets sliders and plotly figures (optional extra `interactive`) |
-| `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP; the StudyForrest group average from its public Drive folder, averaged into parcels while it downloads, with the voxels of eight ROI spheres kept |
+| `src/fmri_basics/datasets.py` | Pixar, Narratives and OpenNeuro over plain HTTP; the StudyForrest group average from its public Drive folder, averaged into parcels while it downloads, with the voxels of eight Schaefer parcels kept as ROIs |
 | `src/fmri_basics/_show.py` | `show(fn)`, which prints a function's code in a notebook |
 | `src/fmri_basics/_check.py` | input checks whose errors say what to do |
 | `tests/` | unit tests on synthetic data, no downloads |
